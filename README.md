@@ -1,8 +1,32 @@
 # Kaleidoskop
 
-Psychedelischer WebGL-Visualisierer im Stil von Winamp/MilkDrop. Die Muster lassen sich über Slider steuern oder in natürlicher Sprache beschreiben. Claude übersetzt die Beschreibung in Parameterwerte.
+Psychedelischer WebGL-Visualisierer im Stil von Winamp/MilkDrop. Muster lassen sich über Slider steuern oder in natürlicher Sprache beschreiben. Auf Wunsch programmiert die KI ein ganz neues Muster als GLSL-Shader.
 
-## Start
+Es gibt zwei Betriebsarten mit demselben Code:
+
+| | KI | Wo |
+|---|---|---|
+| **Perchance** | kostenloses `ai-text-plugin` | [perchance.org/kaleidoskop](https://perchance.org/kaleidoskop) |
+| **Lokal** | Claude über `server.js` | `npm start` → http://localhost:8080 |
+
+## Perchance (wie bei PROXIMA)
+
+Die Ladeschale holt `perchance/app.html` bei jedem Seitenaufruf aus `main`. **Ein Push nach `main` ist also nach etwa einer Minute live**, ohne erneutes Kopieren.
+
+Einmalig einrichten:
+
+1. **Rechte Seite (HTML-Bereich)**: Den kompletten Inhalt von [`perchance/schale.html`](perchance/schale.html) einfügen.
+2. **Linke Seite (Listen-Bereich)**: Den Block unter „ZUM EINFÜGEN“ aus [`perchance/listen.txt`](perchance/listen.txt) einfügen. Entscheidend ist die Zeile `ai = {import:ai-text-plugin}`.
+
+Hilfen in der Browserkonsole (übernommen aus PROXIMA):
+
+- `KALEIDOSKOP_LADER.neu()`: lädt neu am Cache vorbei.
+- `KALEIDOSKOP_LADER.plugins()`: zeigt, ob `ai()` gefunden wurde.
+- `#kal-zweig=mein-zweig`: an die Adresse gehängt, lädt einen Testzweig; `#kal-zweig=standard` schaltet zurück.
+
+**Wichtig:** `perchance/app.html` wird aus `public/` **gebaut** und nicht von Hand bearbeitet. Nach jeder Änderung in `public/` führst du `npm run build` aus und committest das Ergebnis. CI schlägt fehl, wenn das Bündel veraltet ist.
+
+## Lokal mit Claude
 
 ```bash
 npm install
@@ -10,25 +34,42 @@ ant auth login        # oder: export ANTHROPIC_API_KEY=...
 npm start             # http://localhost:8080
 ```
 
-Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-opus-5-5`).
-
-Voraussetzungen: Node ≥ 20 und ein Browser mit WebGL2.
+Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-opus-5-5`). Voraussetzung ist Node ≥ 20.
 
 ## Bedienung
 
-- **Beschreibung**: Freitext eingeben, dann „Erzeugen“ oder Strg+Enter. Relative Wünsche wie „schneller“, „mehr Rot“ oder „ruhiger“ verändern den aktuellen Zustand, eine neue Szenenbeschreibung setzt alles neu. Die Slider gleiten sichtbar auf die neuen Werte und lassen sich danach von Hand nachjustieren.
-- **Muster A/B + Überblendung**: Es gibt sechs Grundmuster: fraktal, tunnel, plasma, spirale, julia und wellen.
+- **Beschreibung**: Freitext eingeben, dann „Erzeugen“ oder Strg+Enter. Relative Wünsche wie „schneller“, „mehr Rot“ oder „ruhiger“ verändern den aktuellen Zustand.
+- **„KI programmiert ein neues Muster“**: Die KI muss eigenen Shader-Code schreiben. Ohne diesen Haken tut sie das nur, wenn kein eingebautes Muster passt.
+- **Muster A/B + Überblendung**: fraktal, tunnel, plasma, spirale, julia, wellen und **eigenes**.
+- **Eigener Shader-Code** (aufklappbar): Hier steht der aktuelle Code. Du kannst ihn bearbeiten und mit „Kompilieren“ übernehmen; „Standard“ setzt ihn zurück. Der letzte funktionierende Code bleibt im Browser gespeichert.
 - **Tasten**: `H` blendet das Panel ein/aus, `F` schaltet Vollbild, `R` setzt Zufallswerte.
+
+## Eigene Muster: Absicherung
+
+Die KI schreibt nur die Funktion `vec2 eigenes(vec2 p, float t)` und keinen ganzen Shader. Bevor der Code ins Bild kommt, durchläuft er diese Schritte:
+
+1. **Prüfung** (`pruefeGlsl` in `params.js`):
+   - Höchstens 3000 Zeichen.
+   - Kein `while`/`do`/`uniform`/`texture`/`main`/`#`/`gl_`.
+   - `for`-Schleifen nur mit fester Grenze bis 64.
+   - Verschachtelte Schleifen zusammen höchstens 512 Durchläufe pro Pixel.
+2. **Kompilieren** in einem separaten Programm. Die Fehlermeldungen werden auf die Zeilen des KI-Codes umgerechnet.
+3. **Reparatur**: Scheitert Schritt 1 oder 2, geht die Fehlermeldung **einmal** an die KI zurück. Scheitert auch der zweite Versuch, wird der Code verworfen, und die übrigen Parameter gelten trotzdem.
+4. **Wache**: Fällt die Bildrate mit dem neuen Muster unter etwa 4 fps, wird es durch den Standard ersetzt. Verliert der Browser den WebGL-Kontext, wird der Code vergessen und die Seite neu geladen.
+
+GLSL läuft nur auf der GPU, ohne Zugriff auf Seite, Netz oder Daten. Das verbleibende Risiko ist ein kurz hängender Grafiktreiber.
 
 ## Aufbau
 
 | Datei | Zweck |
 |---|---|
-| `public/params.js` | Einzige Quelle für Parameter, Bereiche, Paletten und Validierung. Wird von Browser und Server genutzt. |
-| `public/app.js` | WebGL2-Shader, Ping-Pong-Framebuffer für das Nachleuchten, UI |
+| `public/params.js` | Gemeinsame Logik für Browser, Server und Tests: Parameter, Paletten, Validierung, KI-Prompts, Antwort-Parser, GLSL-Prüfung |
+| `public/app.js` | WebGL2-Shader, Nachleuchten (Ping-Pong-FBO), UI, beide KI-Wege |
 | `public/index.html` | Panel und Layout |
-| `server.js` | Liefert `public/` aus. `POST /api/describe` ruft Claude mit Structured Output (JSON-Schema) auf und begrenzt die Werte auf die erlaubten Bereiche. |
+| `server.js` | Lokal: liefert `public/` aus. `POST /api/describe` ruft Claude mit Structured Output auf. |
+| `build.js` | Baut `perchance/app.html` aus `public/` (`npm run build`, `--check` für CI) |
+| `perchance/schale.html` | Ladeschale für den HTML-Bereich (aus PROXIMA übernommen) |
+| `perchance/listen.txt` | Plugin-Zeile und Metadaten für den Listen-Bereich |
+| `test/test.js` | `npm test`: Logik, GLSL-Prüfung, Bündel aktuell, Perchance-Regeln der Schale |
 
-Claude liefert nur Parameterwerte, keinen Shader-Code. Der API-Key bleibt auf dem Server.
-
-**Neuer Parameter**: Eintrag in `SLIDERS` (`params.js`), dann den Uniform in `app.js` setzen und im Shader verwenden. Prompt und Schema übernehmen ihn automatisch.
+**Neuer Parameter**: Eintrag in `SLIDERS` (`params.js`), dann den Uniform in `app.js` setzen und im Shader verwenden. Prompt und Schema übernehmen ihn automatisch. Danach `npm run build`.

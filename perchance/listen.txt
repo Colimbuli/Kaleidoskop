@@ -1,0 +1,23 @@
+KALEIDOSKOP — Inhalt für die LINKE Editorseite (Listen-Bereich) von perchance.org/kaleidoskop
+=========================================================================================
+
+Kein Code zum Ausführen, sondern zum Kopieren. Alles ab der Zeile "ZUM EINFÜGEN" in die linke
+Seite des Perchance-Editors kopieren. In die rechte Seite (HTML-Bereich) kommt einmalig
+perchance/schale.html.
+
+Die linke Seite ist Generator-Syntax: Eckige und geschweifte Klammern haben dort eine Bedeutung.
+Titel und Beschreibung kommen deshalb ohne aus. Die Plugin-Zeile ist die einzige Stelle mit
+geschweiften Klammern, und die sind dort gewollt.
+
+Feldnamen von $meta einmal gegen perchance.org/metadata-example prüfen (wie bei PROXIMA).
+
+
+ZUM EINFÜGEN
+------------
+
+ai = {import:ai-text-plugin}
+
+$meta
+  title = Kaleidoskop — psychedelische Muster per Sprache
+  description = Beschreibe ein Muster in eigenen Worten und sieh zu, wie es entsteht. Fraktale, Tunnel, Spiralen und Plasma mit Reglern wie bei Winamp, auf Wunsch programmiert die KI ein ganz neues Muster. Deutsch, kostenlos, ohne Anmeldung.
+  tags = visualizer, psychedelisch, kaleidoskop, fraktal, shader, webgl, ki, deutsch, generativ, kunst

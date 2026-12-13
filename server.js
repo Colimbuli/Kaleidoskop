@@ -6,7 +6,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { PATTERNS, PALETTES, SLIDERS, sanitize } from "./public/params.js";
+import {
+  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, sanitize, systemPrompt, nutzerPrompt,
+} from "./public/params.js";
 
 const PORT = Number(process.env.PORT) || 8080;
 const MODEL = process.env.KALEIDOSKOP_MODEL || "claude-opus-5-5";
@@ -20,7 +22,7 @@ const client = new Anthropic();
 const schema = {
   type: "object",
   additionalProperties: false,
-  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment"],
+  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl"],
   properties: {
     patternA: { type: "string", enum: PATTERNS },
     patternB: { type: "string", enum: PATTERNS },
@@ -29,45 +31,19 @@ const schema = {
       Object.entries(SLIDERS).map(([k, d]) => [k, { type: d.step === 1 ? "integer" : "number" }]),
     ),
     comment: { type: "string" },
+    glsl: { type: "string" },
   },
 };
 
-const SYSTEM = `Du steuerst einen psychedelischen Visualisierer (WebGL, ähnlich Winamp/MilkDrop).
-Übersetze die Beschreibung des Nutzers in Parameterwerte. Antworte nur mit dem JSON-Objekt.
-
-Muster (patternA und patternB, überblendet mit "mix"):
-- fraktal: Kaleidoskop-Fraktal, kristallin, organisch verästelt
-- tunnel: Flug durch einen Tunnel, Sog, Tiefe
-- plasma: weiche, wabernde Farbflächen, Lavalampe
-- spirale: Spiralarme, Hypnose, Strudel
-- julia: Julia-Menge, filigrane Fraktalränder
-- wellen: Interferenzringe, Wasser, Schwingungen
-
-Paletten: ${Object.keys(PALETTES).join(", ")}
-
-Numerische Parameter (Bereich, Bedeutung):
-${Object.entries(SLIDERS).map(([k, d]) => `- ${k}: ${d.min} bis ${d.max}${d.step === 1 ? " (Ganzzahl)" : ""}, ${d.desc}`).join("\n")}
-
-Regeln:
-- Du bekommst den aktuellen Zustand. Relative Wünsche ("schneller", "mehr Rot", "ruhiger") verändern ihn gezielt; nicht genannte Werte bleiben ungefähr gleich.
-- Eine vollständig neue Szenenbeschreibung darf alle Werte neu setzen.
-- Bleib in den Bereichen. Hohe Geschwindigkeit plus hohes Pulsieren kann flackern; vermeide das, wenn nicht ausdrücklich verlangt.
-- "comment": ein kurzer deutscher Satz, was du eingestellt hast.`;
-
-async function describe(text, state) {
+async function describe(anfrage) {
   const msg = await client.beta.messages.create({
     model: MODEL,
-    max_tokens: 8000,
+    max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     output_config: { effort: "low", format: { type: "json_schema", schema } },
-    system: SYSTEM,
-    messages: [
-      {
-        role: "user",
-        content: `Aktueller Zustand:\n${JSON.stringify(state)}\n\nBeschreibung:\n${text}`,
-      },
-    ],
+    system: systemPrompt("claude"),
+    messages: [{ role: "user", content: nutzerPrompt(anfrage) }],
   });
 
   if (msg.stop_reason === "refusal") throw new UserError("Claude hat die Anfrage abgelehnt.");
@@ -82,7 +58,8 @@ async function describe(text, state) {
     throw new UserError("Claude hat kein gültiges JSON geliefert.");
   }
   const comment = typeof parsed.comment === "string" ? parsed.comment.slice(0, 300) : "";
-  return { state: sanitize(parsed, state), comment };
+  const glsl = typeof parsed.glsl === "string" ? parsed.glsl.slice(0, GLSL_MAX_ZEICHEN + 500) : "";
+  return { state: sanitize(parsed, anfrage.state), comment, glsl };
 }
 
 class UserError extends Error {}
@@ -96,7 +73,7 @@ function send(res, status, body, type = "application/json; charset=utf-8") {
   res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-async function readBody(req, limit = 16_384) {
+async function readBody(req, limit = 65_536) {
   let size = 0;
   const chunks = [];
   for await (const c of req) {
@@ -115,11 +92,22 @@ async function handleDescribe(req, res) {
     return send(res, 400, { error: e instanceof UserError ? e.message : "Ungültiges JSON." });
   }
   const text = String(body.text ?? "").trim().slice(0, MAX_TEXT);
-  if (!text) return send(res, 400, { error: "Keine Beschreibung." });
-  const state = sanitize(body.state);
+  const kurz = (v, n) => String(v ?? "").slice(0, n);
+  const reparatur =
+    body.reparatur && typeof body.reparatur === "object"
+      ? { code: kurz(body.reparatur.code, GLSL_MAX_ZEICHEN + 500), fehler: kurz(body.reparatur.fehler, 1500) }
+      : null;
+  if (!text && !reparatur) return send(res, 400, { error: "Keine Beschreibung." });
+  const anfrage = {
+    state: sanitize(body.state),
+    text,
+    neuesMuster: body.neuesMuster === true,
+    eigenerCode: kurz(body.eigenerCode, GLSL_MAX_ZEICHEN + 500),
+    reparatur,
+  };
 
   try {
-    send(res, 200, await describe(text, state));
+    send(res, 200, await describe(anfrage));
   } catch (e) {
     if (e instanceof UserError) return send(res, 422, { error: e.message });
     if (e instanceof Anthropic.AuthenticationError) return send(res, 500, { error: "Keine gültigen API-Zugangsdaten auf dem Server." });

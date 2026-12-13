@@ -1,0 +1,19 @@
+# Perchance lädt perchance/app.html bei jedem Seitenaufruf direkt aus main.
+# Ein Fehler dort ist sofort live – darum läuft der Test bei jedem Push und Pull Request.
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bündel aktuell + Tests
+        run: npm test

@@ -1,0 +1,294 @@
+<style>
+/* ── LADESCHALE ──────────────────────────────────────────────────────────
+   Diese Datei ist nur die Hülle: Sie holt perchance/app.html aus GitHub und
+   baut sie in die Seite ein. Der eigentliche Generator steht dort.
+   Übernommen aus PROXIMA, angepasst für KALEIDOSKOP.        */
+#kal-lade{position:fixed;inset:0;z-index:9999;background:radial-gradient(ellipse at center,#1e1030 0%,#050208 100%);
+  color:#eee;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:14px;padding:24px;text-align:center;transition:opacity 0.4s;}
+#kal-lade.aus{opacity:0;pointer-events:none;}
+#kal-titel{font-size:clamp(2rem,9vw,4rem);font-weight:700;color:#c78bff;letter-spacing:0.22em;text-shadow:0 0 40px rgba(199,139,255,0.5);}
+#kal-status{font-size:0.7rem;letter-spacing:0.18em;color:#9a93b0;min-height:1.2em;}
+#kal-hinweis{font-family:system-ui,sans-serif;font-size:0.82rem;line-height:1.6;color:#e0a0a0;max-width:520px;
+  background:rgba(155,32,32,0.15);border:1px solid #9b2020;padding:10px 14px;display:none;text-align:left;white-space:pre-wrap;}
+#kal-knopf{display:none;background:none;border:2px solid #c78bff;color:#c78bff;font-family:system-ui,sans-serif;font-size:0.8rem;
+  letter-spacing:0.16em;padding:10px 26px;cursor:pointer;}
+#kal-knopf:hover{background:rgba(199,139,255,0.1);}
+#kal-balken{width:min(420px,80vw);height:4px;background:rgba(120,90,160,0.3);overflow:hidden;position:relative;}
+#kal-balken::after{content:'';position:absolute;left:-50%;top:0;bottom:0;width:50%;
+  background:linear-gradient(90deg,transparent,#c78bff,transparent);animation:kal-scan 1.3s linear infinite;}
+#kal-balken.still::after{animation:none;}
+@keyframes kal-scan{to{left:150%;}}
+#kal-quelle{font-size:0.58rem;letter-spacing:0.12em;color:#5a5070;word-break:break-all;max-width:90vw;}
+</style>
+
+<div id="kal-app"></div>
+
+<div id="kal-lade">
+  <div id="kal-titel">KALEIDOSKOP</div>
+  <div id="kal-balken"></div>
+  <div id="kal-status">lade Generator aus GitHub…</div>
+  <div id="kal-hinweis"></div>
+  <button id="kal-knopf" type="button">ERNEUT VERSUCHEN</button>
+  <div id="kal-quelle"></div>
+</div>
+
+<script>
+// ── KALEIDOSKOP-LADESCHALE V1 (aus PROXIMA) ────────────────────────────────────────────────
+// Perchance liest diesen Bereich einmal beim Laden. Alles, was der Generator
+// wirklich ausmacht, wird erst danach aus GitHub geholt und ins DOM gehängt —
+// dort schaut Perchance nicht mehr hin. Diese Datei ändert sich also fast nie;
+// gearbeitet wird in public/ im Repository (gebaut nach perchance/app.html).
+(function () {
+  'use strict';
+
+  var CFG = {
+    besitzer: 'Colimbuli',
+    repo: 'Kaleidoskop',
+    zweig: 'main',
+    pfad: 'perchance/app.html',
+    // Wie lange eine Fassung vom GitHub-CDN kommen darf, bevor frisch geholt wird.
+    taktSekunden: 60
+  };
+
+  var K_TEXT = 'kaleidoskop.quelltext';   // letzte erfolgreich geladene Fassung
+  var K_ZWEIG = 'kaleidoskop.zweig';      // Zweig-Umschaltung zum Ausprobieren
+
+  function el(id) { return document.getElementById(id); }
+
+  function lies(schluessel) {
+    try { return localStorage.getItem(schluessel); } catch (e) { return null; }
+  }
+  function schreib(schluessel, wert) {
+    try { localStorage.setItem(schluessel, wert); return true; } catch (e) { return false; }
+  }
+
+  // Zweig: erst Adresszeile (?kal-zweig=… oder #kal-zweig=…), dann gemerkte
+  // Wahl, sonst der eingestellte Standard. Die Wahl aus der Adresszeile bleibt
+  // gemerkt, damit ein Testzweig einen Neustart übersteht.
+  function zweig() {
+    var such = '';
+    try { such = String(location.search || '') + String(location.hash || ''); } catch (e) {}
+    var treffer = such.match(/kal-zweig=([A-Za-z0-9._\/-]+)/);
+    if (treffer) {
+      var gewaehlt = decodeURIComponent(treffer[1]);
+      if (gewaehlt === 'standard') { try { localStorage.removeItem(K_ZWEIG); } catch (e) {} }
+      else { schreib(K_ZWEIG, gewaehlt); return gewaehlt; }
+    }
+    return lies(K_ZWEIG) || CFG.zweig;
+  }
+
+  // raw.githubusercontent.com liefert mit Cache-Kopf von fünf Minuten. Der
+  // Zeitstempel im Parameter bricht das auf den eingestellten Takt herunter;
+  // 'frisch' umgeht den Cache ganz (Knopf „erneut versuchen").
+  function takt(frisch) {
+    var ms = Math.max(1, CFG.taktSekunden) * 1000;
+    return frisch ? Date.now() : Math.floor(Date.now() / ms);
+  }
+  // Zweignamen duerfen Schraegstriche enthalten; die sind Teil des Pfades und
+  // muessen stehen bleiben, kodiert wird nur segmentweise.
+  function pfadTeil(wert) {
+    return String(wert).split('/').map(encodeURIComponent).join('/');
+  }
+  function rohUrl(z, frisch) {
+    return 'https://raw.githubusercontent.com/' + CFG.besitzer + '/' + CFG.repo + '/' +
+      pfadTeil(z) + '/' + CFG.pfad + '?v=' + takt(frisch);
+  }
+  // Ausweichweg, falls raw.githubusercontent.com blockiert ist. jsDelivr hält
+  // Zweig-Stände länger vor, taugt also nur als Rückfallebene.
+  function spiegelUrl(z) {
+    return 'https://cdn.jsdelivr.net/gh/' + CFG.besitzer + '/' + CFG.repo + '@' + z + '/' + CFG.pfad;
+  }
+
+  // Die geholte Datei in ihre drei Teile zerlegen. Mehrere style- oder
+  // script-Blöcke werden der Reihe nach zusammengefasst.
+  function teile(text) {
+    var stil = '', skript = '';
+    var markup = String(text == null ? '' : text)
+      .replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, function (_, s) { stil += s + '\n'; return ''; })
+      .replace(/<script[^>]*>([\s\S]*?)<\/script>/gi, function (_, s) { skript += s + '\n'; return ''; });
+    return { stil: stil, markup: markup, skript: skript };
+  }
+
+  // ── Plugin-Bruecke ──────────────────────────────────────────────────────
+  // Perchance stellt die Plugin-Funktion ai() im Geltungsbereich
+  // des HTML-Bereichs bereit — nicht zwingend als Eigenschaft von window.
+  // Diese Schale steht selbst in diesem Bereich und kann die Namen deshalb
+  // ablesen; der als script-Element eingehaengte Generator laeuft dagegen im
+  // globalen Geltungsbereich und saehe sie dort nicht. Also hier nachreichen,
+  // bevor der Generator startet.
+  var PLUGINS = ['ai'];
+  var LADER = 'V2';
+  var pluginBericht = {};
+  var imGriff = {};
+
+  function ausUmgebung(name) {
+    // Der eigene Getter unten landet auch im globalen Namensraum. Ohne diese
+    // Sperre riefe die Suche sich selbst auf.
+    if (imGriff[name]) return null;
+    imGriff[name] = true;
+    try {
+      // Direkter eval liest den Namen aus der Perchance-Umgebung dieser Schale.
+      try { var f = eval(name); if (typeof f === 'function' && !f.prxBruecke) return f; } catch (e) {}
+      try {
+        var r = (typeof root !== 'undefined') ? root : null;
+        if (r && typeof r[name] === 'function' && !r[name].prxBruecke) {
+          return function () { return r[name].apply(r, arguments); };
+        }
+      } catch (e) {}
+      return null;
+    } finally { imGriff[name] = false; }
+  }
+
+  function bruecke(name) {
+    var da = null;
+    try { da = window[name]; } catch (e) {}
+    if (typeof da === 'function' && !da.prxBruecke) { pluginBericht[name] = 'direkt vorhanden'; return; }
+    var jetzt = ausUmgebung(name);
+    if (jetzt) {
+      try { window[name] = jetzt; pluginBericht[name] = 'aus der Perchance-Umgebung gebrueckt'; return; } catch (e) {}
+    }
+    if (pluginBericht[name] === 'Weiche gesetzt, Plugin noch nicht da') return;
+    // Plugins von Perchance melden sich oft erst Sekunden spaeter. Statt einmal
+    // nachzusehen, haengt hier eine Weiche im globalen Namensraum: Sie sucht bei
+    // JEDEM Zugriff neu. Sobald das Plugin da ist, geht der Aufruf durch, ohne
+    // dass der Generator etwas davon merken muss. Meldet sich das Plugin selbst
+    // mit einer Zuweisung, macht der Setter wieder eine gewoehnliche
+    // Eigenschaft daraus.
+    try {
+      Object.defineProperty(window, name, {
+        configurable: true, enumerable: true,
+        get: function () { return ausUmgebung(name) || undefined; },
+        set: function (wert) {
+          Object.defineProperty(window, name, {
+            configurable: true, enumerable: true, writable: true, value: wert
+          });
+        }
+      });
+      pluginBericht[name] = 'Weiche gesetzt, Plugin noch nicht da';
+    } catch (e) {
+      pluginBericht[name] = 'nicht erreichbar (' + ((e && e.message) || e) + ')';
+    }
+  }
+
+  function pluginsBruecken() {
+    PLUGINS.forEach(bruecke);
+    return pluginBericht;
+  }
+
+  var eingebaut = false;
+
+  function einbauen(text) {
+    if (eingebaut) return;
+    var t = teile(text);
+    if (!t.skript.trim()) throw new Error('Die geladene Datei enthält keinen Generator-Code.');
+    eingebaut = true;
+    pluginsBruecken();
+
+    el('kal-app').innerHTML = t.markup;
+
+    if (t.stil.trim()) {
+      var s = document.createElement('style');
+      s.textContent = t.stil;
+      (document.head || document.body).appendChild(s);
+    }
+    // Als echtes script-Element einhängen, nicht per eval: nur so landen die
+    // Funktionen wieder im globalen Namensraum, wo die onclick-Attribute des
+    // Markups und die Perchance-Plugin ai() sie erwarten.
+    var sc = document.createElement('script');
+    sc.textContent = t.skript;
+    document.body.appendChild(sc);
+  }
+
+  function status(text) { var e = el('kal-status'); if (e) e.textContent = text; }
+
+  function fertig() {
+    var lade = el('kal-lade');
+    if (!lade) return;
+    lade.className = 'aus';
+    setTimeout(function () { if (lade.parentNode) lade.parentNode.removeChild(lade); }, 500);
+  }
+
+  function scheitern(meldung, zusatz) {
+    var balken = el('kal-balken'); if (balken) balken.className = 'still';
+    status('nicht geladen');
+    var h = el('kal-hinweis');
+    if (h) { h.textContent = meldung + (zusatz ? '\n\n' + zusatz : ''); h.style.display = 'block'; }
+    var k = el('kal-knopf');
+    if (k) k.style.display = 'inline-block';
+  }
+
+  function hinweisZu(fehler) {
+    var m = String(fehler && fehler.message || fehler || '');
+    if (/\b404\b/.test(m)) {
+      return 'Prüfen: Ist das Repository öffentlich, stimmen Zweig und Pfad? ' +
+        'Solange das Repository privat ist, liefert raw.githubusercontent.com für alle 404.';
+    }
+    if (/403/.test(m)) return 'GitHub hat die Anfrage abgelehnt. In ein paar Minuten noch einmal versuchen.';
+    return 'Ohne Netzverbindung zu GitHub kann der Generator nicht starten.';
+  }
+
+  async function holen(z, frisch) {
+    var fehler = null;
+    var adressen = [rohUrl(z, frisch), spiegelUrl(z)];
+    for (var i = 0; i < adressen.length; i++) {
+      try {
+        var antwort = await fetch(adressen[i], { cache: frisch ? 'reload' : 'default' });
+        if (!antwort.ok) throw new Error('HTTP ' + antwort.status + ' für ' + adressen[i]);
+        var text = await antwort.text();
+        if (!text || !text.trim()) throw new Error('Leere Antwort von ' + adressen[i]);
+        return text;
+      } catch (e) { fehler = e; }
+    }
+    throw fehler || new Error('Laden fehlgeschlagen.');
+  }
+
+  async function start(frisch) {
+    var z = zweig();
+    var q = el('kal-quelle');
+    if (q) q.textContent = CFG.besitzer + '/' + CFG.repo + ' · ' + z + ' · ' + CFG.pfad;
+    var balken = el('kal-balken'); if (balken) balken.className = '';
+    var h = el('kal-hinweis'); if (h) h.style.display = 'none';
+    var k = el('kal-knopf'); if (k) k.style.display = 'none';
+    status('lade Generator aus GitHub…');
+
+    try {
+      var text = await holen(z, frisch);
+      einbauen(text);
+      schreib(K_TEXT, JSON.stringify({ zweig: z, zeit: Date.now(), text: text }));
+      fertig();
+      return true;
+    } catch (e) {
+      // Netz weg, GitHub weg — dann läuft die zuletzt gelaufene Fassung weiter,
+      // statt dass der Generator gar nicht startet.
+      var roh = lies(K_TEXT), gemerkt = null;
+      try { gemerkt = roh ? JSON.parse(roh) : null; } catch (e2) {}
+      if (gemerkt && gemerkt.text) {
+        try {
+          einbauen(gemerkt.text);
+          fertig();
+          console.warn('KALEIDOSKOP: GitHub nicht erreichbar, gespeicherte Fassung vom ' +
+            new Date(gemerkt.zeit).toLocaleString() + ' läuft. ' + (e && e.message));
+          return true;
+        } catch (e3) { /* gespeicherte Fassung unbrauchbar → normaler Fehlerweg */ }
+      }
+      scheitern(String(e && e.message || e), hinweisZu(e));
+      return false;
+    }
+  }
+
+  var knopf = el('kal-knopf');
+  if (knopf) knopf.addEventListener('click', function () { start(true); });
+
+  // Zum Nachsehen und Nachhelfen aus der Konsole.
+  window.KALEIDOSKOP_LADER = {
+    cfg: CFG, teile: teile, zweig: zweig, rohUrl: rohUrl, spiegelUrl: spiegelUrl, start: start,
+    version: LADER,
+    plugins: function () { return pluginsBruecken(); },
+    neu: function () { return start(true); },
+    vergiss: function () { try { localStorage.removeItem(K_TEXT); } catch (e) {} return true; }
+  };
+
+  start(false);
+})();
+</script>

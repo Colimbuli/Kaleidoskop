@@ -1,4 +1,7 @@
-import { PATTERNS, PALETTES, SLIDERS, defaultState, sanitize, randomState } from "./params.js";
+import {
+  PATTERNS, PALETTES, SLIDERS, GLSL_STANDARD,
+  defaultState, sanitize, randomState, systemPrompt, nutzerPrompt, parseKiAntwort, pruefeGlsl,
+} from "./params.js";
 
 // ---------- Shader ----------
 
@@ -8,7 +11,7 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-const FRAG = `#version 300 es
+const FRAG_KOPF = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
 uniform float uTime, uClock;
@@ -32,8 +35,13 @@ vec2 fold(vec2 p, float n) {
   return r * vec2(cos(a), sin(a));
 }
 
+`;
+
+// Hier wird zwischen Kopf und Rumpf die Funktion eigenes() eingesetzt.
+const FRAG_RUMPF = `
 // liefert (Farbindex, Helligkeit)
 vec2 pattern(int id, vec2 p, float t) {
+  if (id == 6) return eigenes(p, t);
   int N = int(uDetail);
   if (id == 0) { // fraktal
     vec2 q = p; float acc = 0.0; float m = 1e3;
@@ -141,19 +149,36 @@ if (!gl) {
   throw new Error("no webgl2");
 }
 
+// Zeilen vor dem eingesetzten Code, damit Fehlermeldungen Zeilen des KI-Codes nennen.
+const EIGEN_OFFSET = FRAG_KOPF.split("\n").length;
+const baueFrag = (code) => FRAG_KOPF + "\n" + code + "\n" + FRAG_RUMPF;
+
 function compile(type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
   gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(s) || "unbekannter Fehler";
+    gl.deleteShader(s);
+    throw new Error(log);
+  }
   return s;
 }
 function program(fs) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  const vs = compile(gl.VERTEX_SHADER, VERT);
+  let f;
+  try { f = compile(gl.FRAGMENT_SHADER, fs); } catch (e) { gl.deleteShader(vs); gl.deleteProgram(p); throw e; }
+  gl.attachShader(p, vs);
+  gl.attachShader(p, f);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  gl.deleteShader(vs);
+  gl.deleteShader(f);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(p);
+    gl.deleteProgram(p);
+    throw new Error(log);
+  }
   const u = {};
   const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < n; i++) {
@@ -163,7 +188,85 @@ function program(fs) {
   return { p, u };
 }
 
-const scene = program(FRAG);
+// Fehlerprotokoll auf die Zeilen des eingesetzten Codes umrechnen: "ERROR: 0:57: ..." → "Zeile 3: ..."
+function fehlerAufCode(log) {
+  return String(log)
+    .split("\n")
+    .map((z) => z.trim())
+    .filter(Boolean)
+    .map((z) => {
+      const m = z.match(/^ERROR:\s*\d+:(\d+):\s*(.*)$/);
+      if (!m) return z;
+      const zeile = Number(m[1]) - EIGEN_OFFSET;
+      return zeile >= 1 ? `Zeile ${zeile}: ${m[2]}` : m[2];
+    })
+    .slice(0, 8)
+    .join("\n");
+}
+
+const K_GLSL = "kaleidoskop.glsl";
+const K_ABSTURZ = "kaleidoskop.absturz";
+const speicher = {
+  lies(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  schreib(k, v) { try { localStorage.setItem(k, v); } catch { /* privat/voll */ } },
+  weg(k) { try { localStorage.removeItem(k); } catch { /* egal */ } },
+};
+
+let scene = program(baueFrag(GLSL_STANDARD));
+let eigenerCode = GLSL_STANDARD;
+
+// Prüft und kompiliert Code für eigenes(). Bei Erfolg wird er sofort aktiv. Liefert { ok, code, fehler }.
+function setzeEigenesMuster(roh) {
+  const pruefung = pruefeGlsl(roh);
+  if (!pruefung.ok) return pruefung;
+  let neu;
+  try {
+    neu = program(baueFrag(pruefung.code));
+  } catch (e) {
+    return { ok: false, code: pruefung.code, fehler: fehlerAufCode(e.message) };
+  }
+  gl.deleteProgram(scene.p);
+  scene = neu;
+  eigenerCode = pruefung.code;
+  if (eigenerCode === GLSL_STANDARD) speicher.weg(K_GLSL);
+  else speicher.schreib(K_GLSL, eigenerCode);
+  wache.start();
+  return pruefung;
+}
+
+// Ein zu teurer eigener Shader kann die GPU blockieren. Der Browser meldet das als
+// "context lost"; dann den Code vergessen und neu laden, statt schwarz zu bleiben.
+canvas.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();
+  if (eigenerCode !== GLSL_STANDARD) {
+    speicher.weg(K_GLSL);
+    speicher.schreib(K_ABSTURZ, "1");
+  }
+  setTimeout(() => location.reload(), 300);
+});
+
+// Wache: misst nach dem Aktivieren eines eigenen Musters einige Frames. Bleibt die Bildrate
+// unter ~4 fps, während das Muster sichtbar ist, wird es durch den Standard ersetzt.
+const wache = {
+  aktiv: false, frames: 0, summe: 0,
+  start() { this.aktiv = true; this.frames = 0; this.summe = 0; },
+  messe(dtRoh) {
+    if (!this.aktiv) return;
+    const sichtbar = (shown.patternA === "eigenes" && shown.mix < 0.99) || (shown.patternB === "eigenes" && shown.mix > 0.01);
+    if (!sichtbar || document.hidden) return;
+    this.frames++;
+    this.summe += dtRoh;
+    if (this.frames < 12) return;
+    this.aktiv = false;
+    if (this.summe / this.frames > 0.25 && eigenerCode !== GLSL_STANDARD) {
+      setzeEigenesMuster(GLSL_STANDARD);
+      this.aktiv = false;
+      editor.value = eigenerCode;
+      setStatus("Eigenes Muster war zu langsam für diese Grafikkarte und wurde ersetzt.", true);
+    }
+  },
+};
+
 const copy = program(COPY);
 
 // Ping-Pong-Framebuffer für das Nachleuchten
@@ -258,26 +361,163 @@ function setStatus(msg, err = false) {
   status.className = err ? "err" : "";
 }
 
+// ---------- KI ----------
+// Auf Perchance (geladen durch die Ladeschale) läuft das kostenlose ai()-Plugin,
+// lokal der Claude-Server unter api/describe.
+const AUF_PERCHANCE = typeof window.KALEIDOSKOP_LADER === "object";
+const KI_NAME = AUF_PERCHANCE ? "Perchance-KI" : "Claude";
+
+const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function extrahiereText(x) {
+  if (x == null) return "";
+  if (typeof x === "string") return x;
+  return x.fullText || x.text || x.output || "";
+}
+// Übernommen aus PROXIMA: Das Text-Plugin spricht über ein eigenes Iframe. Zu früh gerufen,
+// meldet es "Cannot read properties of null (reading 'contentWindow')". Dann kurz warten.
+function kiNochNichtBereit(e) {
+  return /contentWindow|streamTextFromIframe|of null|not defined|keine Funktion/i.test(String(e?.message || e || ""));
+}
+function frageKIEinmal(prompt, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (typeof window.ai !== "function") return reject(new Error("ai() ist keine Funktion – fehlt das Plugin im Listen-Bereich?"));
+    let fertig = false;
+    const timer = setTimeout(() => {
+      if (!fertig) { fertig = true; reject(new Error(`KI-Timeout (${Math.round(timeoutMs / 1000)} s)`)); }
+    }, timeoutMs);
+    const done = (txt) => {
+      if (fertig) return;
+      fertig = true;
+      clearTimeout(timer);
+      resolve(String(txt || "").trim());
+    };
+    const objektForm = () => {
+      try {
+        window.ai({ instruction: prompt, onFinish: (data) => done(extrahiereText(data)) });
+      } catch (e2) {
+        if (!fertig) { fertig = true; clearTimeout(timer); reject(e2); }
+      }
+    };
+    try {
+      const r = window.ai(prompt);
+      if (r && typeof r.then === "function") r.then((res) => done(extrahiereText(res))).catch(objektForm);
+      else if (typeof r === "string" && r.length) done(r);
+      else objektForm();
+    } catch {
+      objektForm();
+    }
+  });
+}
+async function frageKI(prompt, timeoutMs = 120000) {
+  let letzter = null;
+  for (let versuch = 0; versuch < 3; versuch++) {
+    try {
+      return await frageKIEinmal(prompt, timeoutMs);
+    } catch (e) {
+      letzter = e;
+      if (!kiNochNichtBereit(e)) throw e;
+      await warte(1200 * (versuch + 1));
+    }
+  }
+  throw new Error(`Das Text-Plugin war nach drei Anläufen nicht bereit (${letzter?.message || "unbekannt"}). Seite neu laden hilft meist.`);
+}
+
+// Eine KI-Runde. Liefert { daten, glsl, comment }.
+async function ki(anfrage) {
+  if (AUF_PERCHANCE) {
+    const antwort = await frageKI(systemPrompt("perchance") + "\n\n" + nutzerPrompt(anfrage));
+    const { daten, glsl } = parseKiAntwort(antwort);
+    if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen.");
+    return { daten, glsl, comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
+  }
+  const res = await fetch("api/describe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(anfrage),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return { daten: data.state, glsl: data.glsl || "", comment: data.comment || "" };
+}
+
 async function describe() {
   const text = $("prompt").value.trim();
   if (!text) return;
+  const neuesMuster = $("neuesMuster").checked;
   const btn = $("describe");
   btn.disabled = true;
-  setStatus("Claude denkt …");
+  zeigeGlslFehler("");
+  setStatus(`${KI_NAME} denkt …`);
   try {
-    const res = await fetch("api/describe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, state: target }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    setState(data.state, true);
-    setStatus(data.comment || "Übernommen.");
+    const anfrage = { text, state: target, neuesMuster, eigenerCode };
+    const antwort = await ki(anfrage);
+    const neu = sanitize(antwort.daten, target);
+    let meldung = antwort.comment || "Übernommen.";
+
+    if (antwort.glsl) {
+      let r = setzeEigenesMuster(antwort.glsl);
+      if (!r.ok) {
+        setStatus(`Shader fehlerhaft, ${KI_NAME} korrigiert …`);
+        const zweit = await ki({ ...anfrage, state: neu, reparatur: { code: r.code || antwort.glsl, fehler: r.fehler } });
+        if (zweit.glsl) r = setzeEigenesMuster(zweit.glsl);
+        else r = { ok: false, fehler: "Keine Korrektur geliefert." };
+      }
+      if (r.ok) {
+        editor.value = eigenerCode;
+        zeigeGlslFehler("");
+        if (neu.patternA !== "eigenes" && neu.patternB !== "eigenes") neu.patternA = "eigenes";
+        meldung += " Neues Muster programmiert.";
+      } else {
+        zeigeGlslFehler(r.fehler);
+        meldung += " Das eigene Muster ließ sich nicht kompilieren und wurde verworfen (Details unter „Eigener Shader-Code“).";
+      }
+    } else if (neuesMuster) {
+      meldung += ` ${KI_NAME} hat keinen Shader-Code geliefert.`;
+    }
+
+    setState(neu, true);
+    setStatus(meldung);
   } catch (e) {
     setStatus("Fehler: " + e.message, true);
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ---------- Editor für den eigenen Shader ----------
+const editor = $("glsl");
+function zeigeGlslFehler(text) {
+  $("glslFehler").textContent = text;
+}
+$("kompilieren").addEventListener("click", () => {
+  const r = setzeEigenesMuster(editor.value);
+  if (r.ok) {
+    editor.value = eigenerCode;
+    zeigeGlslFehler("");
+    if (target.patternA !== "eigenes" && target.patternB !== "eigenes") setState({ ...target, patternA: "eigenes" });
+    setStatus("Eigenes Muster aktiv.");
+  } else {
+    zeigeGlslFehler(r.fehler);
+  }
+});
+$("glslStandard").addEventListener("click", () => {
+  setzeEigenesMuster(GLSL_STANDARD);
+  editor.value = eigenerCode;
+  zeigeGlslFehler("");
+});
+
+// gespeichertes Muster vom letzten Besuch
+{
+  const gespeichert = speicher.lies(K_GLSL);
+  if (gespeichert) {
+    const r = setzeEigenesMuster(gespeichert);
+    if (!r.ok) speicher.weg(K_GLSL);
+  }
+  editor.value = eigenerCode;
+  if (speicher.lies(K_ABSTURZ)) {
+    speicher.weg(K_ABSTURZ);
+    setStatus("Das letzte eigene Muster hat die Grafik überlastet und wurde entfernt.", true);
   }
 }
 
@@ -310,7 +550,9 @@ let last = performance.now();
 let frame = 0;
 
 function step(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dtRoh = (now - last) / 1000;
+  const dt = Math.min(0.1, dtRoh);
+  wache.messe(dtRoh);
   last = now;
 
   // weicher Übergang zu neuen Werten (~1,5 s)
