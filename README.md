@@ -53,7 +53,7 @@ Unter **„KI-Quelle“** im Panel lässt sich statt der Standardquelle ein eige
 
 | API-Typ | Für | Hinweis |
 |---|---|---|
-| OpenAI-kompatibel | OpenRouter, Groq, OpenAI, Mistral, DeepSeek, Ollama, LM Studio … | Vorlagen füllen die Basis-URL. Aufgerufen wird `POST {URL}/chat/completions`. |
+| OpenAI-kompatibel | OpenRouter, Groq, OpenAI, Google Gemini, Mistral, DeepSeek, Ollama, LM Studio … | Vorlagen füllen die Basis-URL. Aufgerufen wird `POST {URL}/chat/completions`. |
 | Anthropic | Claude mit eigenem Key | Offizielles SDK, bei Bedarf von esm.sh nachgeladen. URL leer lassen = api.anthropic.com. |
 
 - **Key**: Er liegt nur im localStorage dieses Browsers und geht direkt an den Anbieter, nicht ins Repo und nicht an Perchance-Server. Jedes Skript auf der Generator-Seite kann ihn aber lesen. Deshalb einen eigenen Key mit Ausgabenlimit verwenden.
