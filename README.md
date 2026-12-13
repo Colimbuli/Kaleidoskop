@@ -51,11 +51,11 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 
 Unter **„KI-Quelle“** im Panel lässt sich statt der Standardquelle ein eigenes Modell hinterlegen. Standard ist auf Perchance die Perchance-KI, lokal der Claude-Server.
 
-| API-Typ | Für | Hinweis |
-|---|---|---|
-| OpenAI-kompatibel | OpenRouter, Groq, OpenAI, Google Gemini, Mistral, DeepSeek, Ollama, LM Studio … | Vorlagen füllen die Basis-URL. Aufgerufen wird `POST {URL}/chat/completions`. |
-| Anthropic | Claude mit eigenem Key | Offizielles SDK, bei Bedarf von esm.sh nachgeladen. URL leer lassen = api.anthropic.com. |
+Bei **„Anbieter“** stehen Claude (Anthropic), Google Gemini, OpenRouter, Groq, OpenAI, Ollama, LM Studio und „Andere (OpenAI-kompatibel)“. Basis-URL und Key werden pro Anbieter gemerkt.
 
+- **Modellliste**: Nach Eingabe des Keys lädt die App die Modelle direkt beim Anbieter (`GET …/models`) und bietet sie als Auswahl an. OpenRouter liefert die Liste auch ohne Key und markiert kostenlose Modelle. Ab 30 Modellen erscheint ein Filterfeld. Embedding-, Bild- und Audiomodelle werden anhand des Namens ausgeblendet; das ist eine Heuristik, im Zweifel über „Anderes Modell eingeben …“ von Hand eintragen. Klappt das Laden nicht (Key falsch, CORS), erscheint ein Textfeld mit der Fehlermeldung.
+- **Keys holen**: Claude unter platform.claude.com → API Keys, Gemini unter aistudio.google.com → „Get API key“, OpenRouter unter openrouter.ai/keys.
+- **Technik**: Claude läuft über das offizielle Anthropic-SDK (bei Bedarf von esm.sh nachgeladen), alle anderen über `POST {URL}/chat/completions`.
 - **Key**: Er liegt nur im localStorage dieses Browsers und geht direkt an den Anbieter, nicht ins Repo und nicht an Perchance-Server. Jedes Skript auf der Generator-Seite kann ihn aber lesen. Deshalb einen eigenen Key mit Ausgabenlimit verwenden.
 - **„Verbindung testen“** schickt eine Mini-Anfrage und zeigt Antwortzeit oder einen verständlichen Fehler (Key, Modellname, CORS, Rate-Limit).
 - **Schlägt das eigene Modell fehl**, erscheint ein Knopf „Mit Perchance-KI versuchen“. Es wird nicht stillschweigend umgeschaltet.
