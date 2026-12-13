@@ -374,7 +374,7 @@ function setStatus(msg, err = false) {
 // Auf Perchance (geladen durch die Ladeschale) läuft das kostenlose ai()-Plugin,
 // lokal der Claude-Server unter api/describe.
 const AUF_PERCHANCE = typeof window.KALEIDOSKOP_LADER === "object";
-const KI_NAME = AUF_PERCHANCE ? "Perchance-KI" : "Claude";
+const STANDARD_NAME = AUF_PERCHANCE ? "Perchance-KI" : "Claude-Server";
 
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -437,10 +437,10 @@ async function frageKI(prompt, timeoutMs = 120000) {
 // Verhalten des Modells nachzuschärfen.
 const K_DEBUG = "kaleidoskop.debug";
 const rohProtokoll = [];
-function merkeRoh(anfrage, text) {
+function merkeRoh(anfrage, text, name) {
   const zeit = new Date().toLocaleTimeString();
   const art = anfrage.reparatur ? "Reparatur" : "Anfrage";
-  rohProtokoll.unshift(`── ${art} · ${KI_NAME} · ${zeit} ──\nBeschreibung: ${anfrage.text || "–"}\n\n${text}`);
+  rohProtokoll.unshift(`── ${art} · ${name} · ${zeit} ──\nBeschreibung: ${anfrage.text || "–"}\n\n${text}`);
   rohProtokoll.length = Math.min(rohProtokoll.length, 6);
   $("debugText").textContent = rohProtokoll.join("\n\n");
 }
@@ -473,14 +473,152 @@ $("debugKopieren").addEventListener("click", async () => {
   }
 });
 
+// ---------- KI-Quelle: Standard oder eigenes Modell ----------
+// Standard ist das Perchance-Plugin (bzw. lokal der Claude-Server). Ein eigenes Modell wird direkt
+// aus dem Browser angesprochen; Einstellungen und Key liegen nur im localStorage dieses Browsers.
+const K_KI = "kaleidoskop.ki";
+const ANTHROPIC_SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.20.0";
+const KI_TIMEOUT_MS = 120000;
+const KI_VORLAGEN = {
+  openrouter: { name: "OpenRouter", url: "https://openrouter.ai/api/v1", modell: "z. B. meta-llama/llama-3.3-70b-instruct" },
+  groq: { name: "Groq", url: "https://api.groq.com/openai/v1", modell: "z. B. llama-3.3-70b-versatile" },
+  openai: { name: "OpenAI", url: "https://api.openai.com/v1", modell: "z. B. gpt-4.1-mini" },
+  ollama: { name: "Ollama (dieser Rechner)", url: "http://localhost:11434/v1", modell: "z. B. qwen2.5-coder", lokal: true },
+  lmstudio: { name: "LM Studio (dieser Rechner)", url: "http://localhost:1234/v1", modell: "Name des geladenen Modells", lokal: true },
+};
+
+const kiEinst = { quelle: "standard", typ: "openai", url: "", modell: "", key: "" };
+try {
+  const g = JSON.parse(speicher.lies(K_KI) || "{}");
+  for (const k of Object.keys(kiEinst)) if (typeof g[k] === "string") kiEinst[k] = g[k];
+} catch { /* kaputte Einstellung ignorieren */ }
+if (!["standard", "eigen"].includes(kiEinst.quelle)) kiEinst.quelle = "standard";
+if (!["openai", "anthropic"].includes(kiEinst.typ)) kiEinst.typ = "openai";
+const speichereKi = () => speicher.schreib(K_KI, JSON.stringify(kiEinst));
+
+function kiName(quelle = kiEinst.quelle) {
+  if (quelle !== "eigen") return STANDARD_NAME;
+  return kiEinst.modell ? `Eigenes Modell (${kiEinst.modell})` : "Eigenes Modell";
+}
+
+// Liefert eine Fehlermeldung, wenn die Einstellungen unvollständig sind, sonst "".
+function eigenesModellFehlt() {
+  if (!kiEinst.modell.trim()) return "Für das eigene Modell fehlt der Modellname (unter „KI-Quelle“).";
+  if (kiEinst.typ === "anthropic" && !kiEinst.key.trim()) return "Für Anthropic fehlt der API-Key (unter „KI-Quelle“).";
+  if (kiEinst.typ === "openai" && !kiEinst.url.trim()) return "Für das eigene Modell fehlt die Basis-URL (unter „KI-Quelle“).";
+  if (kiEinst.url.trim()) {
+    try { new URL(kiEinst.url.trim()); } catch { return "Die Basis-URL ist keine gültige Adresse."; }
+  }
+  return "";
+}
+
+// OpenAI-kompatible Chat-Completions-API (OpenRouter, Groq, OpenAI, Ollama, LM Studio, ...).
+async function frageOpenAI(system, nutzer) {
+  const url = kiEinst.url.trim().replace(/\/+$/, "") + "/chat/completions";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), KI_TIMEOUT_MS);
+  const headers = { "Content-Type": "application/json" };
+  if (kiEinst.key.trim()) headers.Authorization = `Bearer ${kiEinst.key.trim()}`;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers,
+      body: JSON.stringify({
+        model: kiEinst.modell.trim(),
+        messages: [{ role: "system", content: system }, { role: "user", content: nutzer }],
+      }),
+    });
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error(`Zeitüberschreitung (${KI_TIMEOUT_MS / 1000} s).`);
+    const host = new URL(url).hostname;
+    const lokal = /^(localhost|127\.|\[::1\]|192\.168\.|10\.)/.test(host);
+    throw new Error(lokal
+      ? `Keine Verbindung zu ${host}. Bei einem Modell auf diesem Rechner: Server gestartet? Herkunft erlaubt (Ollama: OLLAMA_ORIGINS=*)? Chrome blockiert Zugriffe von Webseiten auf lokale Adressen, bis man die Nachfrage „Geräte im lokalen Netzwerk“ erlaubt.`
+      : `Keine Verbindung zu ${host}. Mögliche Gründe: Adresse falsch oder der Anbieter erlaubt keine Aufrufe direkt aus dem Browser (CORS).`);
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const grund = data?.error?.message || data?.message || res.statusText;
+    if (res.status === 401 || res.status === 403) throw new Error(`Zugriff verweigert (${res.status}): ${grund}. API-Key prüfen.`);
+    if (res.status === 404) throw new Error(`Nicht gefunden (404): ${grund}. Basis-URL und Modellname prüfen.`);
+    if (res.status === 429) throw new Error(`Rate-Limit oder Guthaben erschöpft (429): ${grund}`);
+    throw new Error(`Fehler ${res.status}: ${grund}`);
+  }
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== "string") throw new Error("Die Antwort enthält keinen Text (choices[0].message.content fehlt).");
+  return text;
+}
+
+// Anthropic über das offizielle SDK, bei Bedarf von esm.sh geladen.
+let AnthropicSdk = null;
+async function frageAnthropic(system, nutzer, maxTokens = 8192) {
+  if (!AnthropicSdk) {
+    try {
+      AnthropicSdk = (await import(ANTHROPIC_SDK_URL)).default;
+    } catch {
+      throw new Error("Das Anthropic-SDK ließ sich nicht von esm.sh laden (Netz oder Seite blockiert das).");
+    }
+  }
+  const client = new AnthropicSdk({
+    apiKey: kiEinst.key.trim(),
+    baseURL: kiEinst.url.trim() || undefined,
+    dangerouslyAllowBrowser: true, // gewollt: der Key gehört dem Nutzer und bleibt in seinem Browser
+    timeout: KI_TIMEOUT_MS,
+    maxRetries: 1,
+  });
+  let msg;
+  try {
+    msg = await client.messages.create({
+      model: kiEinst.modell.trim(),
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: nutzer }],
+    });
+  } catch (e) {
+    if (e instanceof AnthropicSdk.AuthenticationError) throw new Error("API-Key ungültig (401).");
+    if (e instanceof AnthropicSdk.PermissionDeniedError) throw new Error("Der API-Key hat keine Berechtigung (403).");
+    if (e instanceof AnthropicSdk.NotFoundError) throw new Error(`Modell „${kiEinst.modell}“ nicht gefunden (404).`);
+    if (e instanceof AnthropicSdk.RateLimitError) throw new Error("Rate-Limit erreicht (429), kurz warten.");
+    if (e instanceof AnthropicSdk.BadRequestError) throw new Error(`Anfrage abgelehnt (400): ${e.message}`);
+    // APIConnectionError erbt von APIError, deshalb zuerst.
+    if (e instanceof AnthropicSdk.APIConnectionError) throw new Error("Anthropic-API nicht erreichbar (Netz, Adresse oder CORS).");
+    if (e instanceof AnthropicSdk.APIError) throw new Error(`Anthropic-API meldet ${e.status ?? "Fehler"}: ${e.message}`);
+    throw e;
+  }
+  if (msg.stop_reason === "refusal") throw new Error("Das Modell hat die Anfrage abgelehnt.");
+  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+  if (!text && msg.stop_reason === "max_tokens") throw new Error("Antwort abgeschnitten, bevor Text kam (max_tokens).");
+  return text;
+}
+
+function frageEigenesModell(system, nutzer) {
+  return kiEinst.typ === "anthropic" ? frageAnthropic(system, nutzer) : frageOpenAI(system, nutzer);
+}
+
+function auswerten(antwort) {
+  const { daten, glsl } = parseKiAntwort(antwort);
+  if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen (Details: „Rohantwort der KI anzeigen“).");
+  return { daten, glsl, comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
+}
+
 // Eine KI-Runde. Liefert { daten, glsl, comment }.
-async function ki(anfrage) {
+async function ki(anfrage, quelle) {
+  const name = kiName(quelle);
+  if (quelle === "eigen") {
+    const fehlt = eigenesModellFehlt();
+    if (fehlt) throw new Error(fehlt);
+    const antwort = await frageEigenesModell(systemPrompt("perchance"), nutzerPrompt(anfrage));
+    merkeRoh(anfrage, antwort, name);
+    return auswerten(antwort);
+  }
   if (AUF_PERCHANCE) {
     const antwort = await frageKI(systemPrompt("perchance") + "\n\n" + nutzerPrompt(anfrage));
-    merkeRoh(anfrage, antwort);
-    const { daten, glsl } = parseKiAntwort(antwort);
-    if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen.");
-    return { daten, glsl, comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
+    merkeRoh(anfrage, antwort, name);
+    return auswerten(antwort);
   }
   const res = await fetch("api/describe", {
     method: "POST",
@@ -488,30 +626,32 @@ async function ki(anfrage) {
     body: JSON.stringify(anfrage),
   });
   const data = await res.json().catch(() => ({}));
-  if (typeof data.roh === "string") merkeRoh(anfrage, data.roh);
+  if (typeof data.roh === "string") merkeRoh(anfrage, data.roh, name);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return { daten: data.state, glsl: data.glsl || "", comment: data.comment || "" };
 }
 
-async function describe() {
+async function describe(quelle = kiEinst.quelle) {
   const text = $("prompt").value.trim();
   if (!text) return;
   const neuesMuster = $("neuesMuster").checked;
+  const name = kiName(quelle);
   const btn = $("describe");
   btn.disabled = true;
+  $("kiAusweich").hidden = true;
   zeigeGlslFehler("");
-  setStatus(`${KI_NAME} denkt …`);
+  setStatus(`${name} denkt …`);
   try {
     const anfrage = { text, state: target, neuesMuster, eigenerCode };
-    const antwort = await ki(anfrage);
+    const antwort = await ki(anfrage, quelle);
     const neu = sanitize(antwort.daten, target);
     let meldung = antwort.comment || "Übernommen.";
 
     if (antwort.glsl) {
       let r = setzeEigenesMuster(antwort.glsl);
       if (!r.ok) {
-        setStatus(`Shader fehlerhaft, ${KI_NAME} korrigiert …`);
-        const zweit = await ki({ ...anfrage, state: neu, reparatur: { code: r.code || antwort.glsl, fehler: r.fehler } });
+        setStatus(`Shader fehlerhaft, ${name} korrigiert …`);
+        const zweit = await ki({ ...anfrage, state: neu, reparatur: { code: r.code || antwort.glsl, fehler: r.fehler } }, quelle);
         if (zweit.glsl) r = setzeEigenesMuster(zweit.glsl);
         else r = { ok: false, fehler: "Keine Korrektur geliefert." };
       }
@@ -525,16 +665,85 @@ async function describe() {
         meldung += " Das eigene Muster ließ sich nicht kompilieren und wurde verworfen (Details unter „Eigener Shader-Code“).";
       }
     } else if (neuesMuster) {
-      meldung += ` ${KI_NAME} hat keinen Shader-Code geliefert.`;
+      meldung += ` ${name} hat keinen Shader-Code geliefert.`;
     }
 
     setState(neu, true);
     setStatus(meldung);
   } catch (e) {
-    setStatus("Fehler: " + e.message, true);
+    setStatus(`Fehler (${name}): ${e.message}`, true);
+    // Kein stilles Umschalten: Der Nutzer entscheidet, ob es mit der Standardquelle weitergeht.
+    if (quelle === "eigen") {
+      $("kiAusweich").textContent = `Mit ${STANDARD_NAME} versuchen`;
+      $("kiAusweich").hidden = false;
+    }
   } finally {
     btn.disabled = false;
   }
+}
+$("kiAusweich").addEventListener("click", () => describe("standard"));
+
+// ---------- Panel „KI-Quelle“ ----------
+{
+  $("kiStandardOption").textContent = `${STANDARD_NAME} (Standard)`;
+  const vorlage = $("kiVorlage");
+  vorlage.add(new Option("– Vorlage wählen –", ""));
+  for (const [id, v] of Object.entries(KI_VORLAGEN)) vorlage.add(new Option(v.name, id));
+
+  const zeige = () => {
+    $("kiQuelle").value = kiEinst.quelle;
+    $("kiTyp").value = kiEinst.typ;
+    $("kiUrl").value = kiEinst.url;
+    $("kiModell").value = kiEinst.modell;
+    $("kiKey").value = kiEinst.key;
+    $("kiEigen").hidden = kiEinst.quelle !== "eigen";
+    $("kiVorlageZeile").hidden = kiEinst.typ !== "openai";
+    const anth = kiEinst.typ === "anthropic";
+    const v = KI_VORLAGEN[Object.keys(KI_VORLAGEN).find((k) => KI_VORLAGEN[k].url === kiEinst.url.trim())];
+    vorlage.value = v ? Object.keys(KI_VORLAGEN).find((k) => KI_VORLAGEN[k] === v) : "";
+    $("kiUrl").placeholder = anth ? "leer = https://api.anthropic.com" : "z. B. https://openrouter.ai/api/v1";
+    $("kiModell").placeholder = anth ? "z. B. claude-opus-5-5" : (v?.modell || "Modellname beim Anbieter");
+    $("kiKey").placeholder = anth ? "sk-ant-…" : "leer lassen, wenn keiner nötig ist (z. B. Ollama)";
+    $("kiAnzeige").textContent = kiName();
+  };
+  const aendern = (feld, wert) => {
+    kiEinst[feld] = wert;
+    speichereKi();
+    $("kiTestErgebnis").textContent = "";
+    zeige();
+  };
+  $("kiQuelle").addEventListener("change", (e) => aendern("quelle", e.target.value));
+  $("kiTyp").addEventListener("change", (e) => {
+    // Eine OpenAI-Vorlagen-URL passt nicht zu Anthropic (und umgekehrt): dann leeren.
+    if (Object.values(KI_VORLAGEN).some((v) => v.url === kiEinst.url.trim())) kiEinst.url = "";
+    aendern("typ", e.target.value);
+  });
+  vorlage.addEventListener("change", (e) => { if (e.target.value) aendern("url", KI_VORLAGEN[e.target.value].url); });
+  for (const [id, feld] of [["kiUrl", "url"], ["kiModell", "modell"], ["kiKey", "key"]]) {
+    $(id).addEventListener("change", (e) => aendern(feld, e.target.value.trim()));
+  }
+  $("kiKeyWeg").addEventListener("click", () => aendern("key", ""));
+  $("kiTesten").addEventListener("click", async () => {
+    // erst übernehmen, falls ein Feld noch den Fokus hat
+    for (const [id, feld] of [["kiUrl", "url"], ["kiModell", "modell"], ["kiKey", "key"]]) kiEinst[feld] = $(id).value.trim();
+    speichereKi();
+    const aus = $("kiTestErgebnis");
+    const fehlt = eigenesModellFehlt();
+    if (fehlt) { aus.textContent = fehlt; aus.className = "err"; return; }
+    aus.textContent = "teste …";
+    aus.className = "";
+    const t0 = performance.now();
+    try {
+      const sys = "Verbindungstest. Antworte nur mit dem Wort OK.";
+      const antwort = kiEinst.typ === "anthropic" ? await frageAnthropic(sys, "Test", 1024) : await frageOpenAI(sys, "Test");
+      aus.textContent = `Verbindung steht (${Math.round(performance.now() - t0)} ms). Antwort: ${antwort.trim().slice(0, 80) || "(leer)"}`;
+      aus.className = "ok";
+    } catch (e) {
+      aus.textContent = e.message;
+      aus.className = "err";
+    }
+  });
+  zeige();
 }
 
 // ---------- Editor für den eigenen Shader ----------
@@ -573,7 +782,7 @@ $("glslStandard").addEventListener("click", () => {
   }
 }
 
-$("describe").addEventListener("click", describe);
+$("describe").addEventListener("click", () => describe());
 $("prompt").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) describe();
 });

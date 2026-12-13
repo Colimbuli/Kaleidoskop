@@ -112,11 +112,12 @@ async function handleDescribe(req, res) {
     if (e instanceof UserError) return send(res, 422, { error: e.message });
     if (e instanceof Anthropic.AuthenticationError) return send(res, 500, { error: "Keine gültigen API-Zugangsdaten auf dem Server." });
     if (e instanceof Anthropic.RateLimitError) return send(res, 429, { error: "Rate-Limit erreicht, kurz warten." });
-    if (e instanceof Anthropic.APIStatusError) {
+    // APIConnectionError erbt von APIError, deshalb zuerst.
+    if (e instanceof Anthropic.APIConnectionError) return send(res, 502, { error: "Claude-API nicht erreichbar." });
+    if (e instanceof Anthropic.APIError) {
       console.error("API-Fehler", e.status, e.message);
       return send(res, 502, { error: `Claude-API-Fehler (${e.status}).` });
     }
-    if (e instanceof Anthropic.APIConnectionError) return send(res, 502, { error: "Claude-API nicht erreichbar." });
     console.error(e);
     return send(res, 500, { error: "Interner Fehler." });
   }

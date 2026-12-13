@@ -47,6 +47,21 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 - **Vollbild auf dem iPhone**: Safari erlaubt kein Vollbild für Webseiten. Ersatz: Teilen → „Zum Home-Bildschirm“.
 - **„Rohantwort der KI anzeigen“**: zeigt die letzten 6 Antworten der KI unverändert, auch die Reparaturrunden, mit Kopieren-Knopf. Damit lassen sich Prompt und Parser am echten Verhalten des Gratis-Modells nachschärfen. Die Einstellung bleibt gespeichert.
 
+## Eigenes KI-Modell
+
+Unter **„KI-Quelle“** im Panel lässt sich statt der Standardquelle ein eigenes Modell hinterlegen. Standard ist auf Perchance die Perchance-KI, lokal der Claude-Server.
+
+| API-Typ | Für | Hinweis |
+|---|---|---|
+| OpenAI-kompatibel | OpenRouter, Groq, OpenAI, Mistral, DeepSeek, Ollama, LM Studio … | Vorlagen füllen die Basis-URL. Aufgerufen wird `POST {URL}/chat/completions`. |
+| Anthropic | Claude mit eigenem Key | Offizielles SDK, bei Bedarf von esm.sh nachgeladen. URL leer lassen = api.anthropic.com. |
+
+- **Key**: Er liegt nur im localStorage dieses Browsers und geht direkt an den Anbieter, nicht ins Repo und nicht an Perchance-Server. Jedes Skript auf der Generator-Seite kann ihn aber lesen. Deshalb einen eigenen Key mit Ausgabenlimit verwenden.
+- **„Verbindung testen“** schickt eine Mini-Anfrage und zeigt Antwortzeit oder einen verständlichen Fehler (Key, Modellname, CORS, Rate-Limit).
+- **Schlägt das eigene Modell fehl**, erscheint ein Knopf „Mit Perchance-KI versuchen“. Es wird nicht stillschweigend umgeschaltet.
+- **Modelle auf dem eigenen Rechner** (Ollama, LM Studio) brauchen die Herkunftsfreigabe (Ollama: `OLLAMA_ORIGINS=*`). Chrome erlaubt einer öffentlichen Seite den Zugriff auf `localhost` erst nach der Nachfrage „Geräte im lokalen Netzwerk“. Vom Handy aus geht das nicht.
+- **Nicht jeder Anbieter** erlaubt Aufrufe direkt aus dem Browser (CORS). Der Verbindungstest zeigt das sofort.
+
 ## Eigene Muster: Absicherung
 
 Die KI schreibt nur die Funktion `vec2 eigenes(vec2 p, float t)` und keinen ganzen Shader. Bevor der Code ins Bild kommt, durchläuft er diese Schritte:

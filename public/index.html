@@ -36,7 +36,14 @@
   .sel label { color: var(--dim); font-size: 12px; }
   #status { min-height: 1.3em; margin-top: 6px; font-size: 12px; color: var(--dim); }
   #status.err { color: #ff7a7a; }
-  #debugBox[hidden] { display: none; }
+  #debugBox[hidden], #kiEigen[hidden], #kiAusweich[hidden], #kiVorlageZeile[hidden] { display: none; }
+  #kiAusweich { margin-top: 6px; width: 100%; }
+  .feld { margin: 6px 0; }
+  .feld label { display: block; color: var(--dim); font-size: 12px; margin-bottom: 2px; }
+  .feld input { width: 100%; background: #0008; color: var(--fg); border: 1px solid #ffffff26; border-radius: 6px; padding: 5px 7px; font: inherit; }
+  #kiTestErgebnis { font-size: 12px; margin-top: 6px; color: var(--dim); white-space: pre-wrap; }
+  #kiTestErgebnis.ok { color: #8be08b; }
+  #kiTestErgebnis.err { color: #ff7a7a; }
   #debugText { max-height: 260px; overflow: auto; background: #0008; border: 1px solid #ffffff26; border-radius: 6px; padding: 6px;
     margin: 6px 0 0; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
   #debugText:empty::before { content: "Noch keine Antwort."; color: var(--dim); }
@@ -73,6 +80,7 @@
     <button id="describe">Erzeugen</button>
   </div>
   <div id="status"></div>
+  <button id="kiAusweich" hidden></button>
   <label class="check"><input type="checkbox" id="debug"> Rohantwort der KI anzeigen</label>
   <div id="debugBox" hidden>
     <div class="row">
@@ -81,6 +89,26 @@
     </div>
     <pre id="debugText"></pre>
   </div>
+
+  <details id="kiBox">
+    <summary>KI-Quelle: <span id="kiAnzeige"></span></summary>
+    <div class="sel"><label for="kiQuelle">Quelle</label>
+      <select id="kiQuelle"><option value="standard" id="kiStandardOption"></option><option value="eigen">Eigenes Modell</option></select></div>
+    <div id="kiEigen" hidden>
+      <div class="sel"><label for="kiTyp">API-Typ</label>
+        <select id="kiTyp"><option value="openai">OpenAI-kompatibel</option><option value="anthropic">Anthropic (Claude)</option></select></div>
+      <div class="sel" id="kiVorlageZeile"><label for="kiVorlage">Vorlage</label><select id="kiVorlage"></select></div>
+      <div class="feld"><label for="kiUrl">Basis-URL</label><input id="kiUrl" type="url" spellcheck="false" autocomplete="off"></div>
+      <div class="feld"><label for="kiModell">Modell</label><input id="kiModell" type="text" spellcheck="false" autocomplete="off"></div>
+      <div class="feld"><label for="kiKey">API-Key</label><input id="kiKey" type="password" spellcheck="false" autocomplete="off"></div>
+      <div class="row">
+        <button id="kiTesten">Verbindung testen</button>
+        <button id="kiKeyWeg">Key löschen</button>
+      </div>
+      <div id="kiTestErgebnis"></div>
+      <div class="hint">Der Key bleibt nur in diesem Browser (localStorage) und geht direkt an den Anbieter. Am besten einen eigenen Key mit Ausgabenlimit verwenden.</div>
+    </div>
+  </details>
 
   <h2>Muster</h2>
   <div class="sel"><label for="patternA">Muster A</label><select id="patternA"></select></div>
