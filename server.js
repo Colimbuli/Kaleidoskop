@@ -59,7 +59,7 @@ async function describe(anfrage) {
   }
   const comment = typeof parsed.comment === "string" ? parsed.comment.slice(0, 300) : "";
   const glsl = typeof parsed.glsl === "string" ? parsed.glsl.slice(0, GLSL_MAX_ZEICHEN + 500) : "";
-  return { state: sanitize(parsed, anfrage.state), comment, glsl };
+  return { state: sanitize(parsed, anfrage.state), comment, glsl, roh: block.text };
 }
 
 class UserError extends Error {}

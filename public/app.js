@@ -140,6 +140,15 @@ uniform vec2 uRes;
 out vec4 outColor;
 void main() { outColor = texture(uTex, gl_FragCoord.xy / uRes); }`;
 
+// Ohne viewport-Meta (z. B. in der Perchance-Ladeschale) rechnet das Handy mit ~980 px Breite
+// und alles erscheint winzig. Dann eines ergänzen.
+if (!document.querySelector('meta[name="viewport"]')) {
+  const m = document.createElement("meta");
+  m.name = "viewport";
+  m.content = "width=device-width, initial-scale=1";
+  document.head.appendChild(m);
+}
+
 // ---------- WebGL ----------
 
 const canvas = document.getElementById("c");
@@ -423,10 +432,52 @@ async function frageKI(prompt, timeoutMs = 120000) {
   throw new Error(`Das Text-Plugin war nach drei Anläufen nicht bereit (${letzter?.message || "unbekannt"}). Seite neu laden hilft meist.`);
 }
 
+// ---------- Debug: Rohantworten ----------
+// Hält die letzten Antworten der KI unverändert fest, um Prompt und Parser am echten
+// Verhalten des Modells nachzuschärfen.
+const K_DEBUG = "kaleidoskop.debug";
+const rohProtokoll = [];
+function merkeRoh(anfrage, text) {
+  const zeit = new Date().toLocaleTimeString();
+  const art = anfrage.reparatur ? "Reparatur" : "Anfrage";
+  rohProtokoll.unshift(`── ${art} · ${KI_NAME} · ${zeit} ──\nBeschreibung: ${anfrage.text || "–"}\n\n${text}`);
+  rohProtokoll.length = Math.min(rohProtokoll.length, 6);
+  $("debugText").textContent = rohProtokoll.join("\n\n");
+}
+function setzeDebug(an) {
+  $("debug").checked = an;
+  $("debugBox").hidden = !an;
+  if (an) speicher.schreib(K_DEBUG, "1");
+  else speicher.weg(K_DEBUG);
+}
+$("debug").addEventListener("change", (e) => setzeDebug(e.target.checked));
+setzeDebug(speicher.lies(K_DEBUG) === "1");
+$("debugLeeren").addEventListener("click", () => {
+  rohProtokoll.length = 0;
+  $("debugText").textContent = "";
+});
+$("debugKopieren").addEventListener("click", async () => {
+  const text = $("debugText").textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus("Rohantwort kopiert.");
+  } catch {
+    // Fallback (z. B. im Iframe ohne Clipboard-Recht): Text markieren, Nutzer kopiert selbst.
+    const r = document.createRange();
+    r.selectNodeContents($("debugText"));
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    setStatus("Kopieren nicht erlaubt – Text ist markiert, bitte manuell kopieren.", true);
+  }
+});
+
 // Eine KI-Runde. Liefert { daten, glsl, comment }.
 async function ki(anfrage) {
   if (AUF_PERCHANCE) {
     const antwort = await frageKI(systemPrompt("perchance") + "\n\n" + nutzerPrompt(anfrage));
+    merkeRoh(anfrage, antwort);
     const { daten, glsl } = parseKiAntwort(antwort);
     if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen.");
     return { daten, glsl, comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
@@ -437,6 +488,7 @@ async function ki(anfrage) {
     body: JSON.stringify(anfrage),
   });
   const data = await res.json().catch(() => ({}));
+  if (typeof data.roh === "string") merkeRoh(anfrage, data.roh);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return { daten: data.state, glsl: data.glsl || "", comment: data.comment || "" };
 }
@@ -528,17 +580,37 @@ $("prompt").addEventListener("keydown", (e) => {
 $("random").addEventListener("click", () => setState(randomState(), true));
 $("reset").addEventListener("click", () => setState(defaultState(), true));
 $("fullscreen").addEventListener("click", toggleFullscreen);
-$("toggle").addEventListener("click", () => $("panel").classList.toggle("hidden"));
+$("einklappen").addEventListener("click", () => panelZeigen(false));
+$("ausklappen").addEventListener("click", () => panelZeigen(true));
 
-function toggleFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else document.documentElement.requestFullscreen?.();
+function panelZeigen(an) {
+  $("panel").classList.toggle("hidden", !an);
+  $("ausklappen").hidden = an;
+}
+const panelSichtbar = () => !$("panel").classList.contains("hidden");
+
+async function toggleFullscreen() {
+  const d = document;
+  const el = d.documentElement;
+  try {
+    if (d.fullscreenElement || d.webkitFullscreenElement) {
+      await (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    } else if (el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    } else {
+      setStatus("Vollbild unterstützt dieser Browser nicht. Auf dem iPhone: Teilen → „Zum Home-Bildschirm“.", true);
+    }
+  } catch {
+    setStatus("Vollbild wurde verweigert (auf Perchance ggf. nur über die direkte Generator-Seite möglich).", true);
+  }
 }
 
 addEventListener("keydown", (e) => {
   if (e.target.matches("textarea, input, select")) return;
   const k = e.key.toLowerCase();
-  if (k === "h") $("panel").classList.toggle("hidden");
+  if (k === "h") panelZeigen(!panelSichtbar());
   else if (k === "f") toggleFullscreen();
   else if (k === "r") setState(randomState(), true);
 });

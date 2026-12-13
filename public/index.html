@@ -14,8 +14,13 @@
     background: var(--bg); backdrop-filter: blur(8px); border: 1px solid #ffffff1a;
     border-radius: 10px; padding: 12px 14px; overflow-y: auto; transition: transform .25s;
   }
-  #panel.hidden { transform: translateX(-330px); }
-  h1 { font-size: 15px; margin: 0 0 10px; letter-spacing: .08em; color: var(--acc); }
+  #panel.hidden { transform: translateX(calc(-100% - 24px)); }
+  .kopf { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+  h1 { font-size: 15px; margin: 0; letter-spacing: .08em; color: var(--acc); }
+  .pfeil { font-size: 16px; line-height: 1; padding: 6px 12px; }
+  #ausklappen { position: fixed; top: 12px; left: 12px; z-index: 2; opacity: .75; background: var(--bg); backdrop-filter: blur(8px); }
+  #ausklappen:hover { opacity: 1; }
+  #ausklappen[hidden] { display: none; }
   h2 { font-size: 11px; margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
   textarea { width: 100%; height: 64px; resize: vertical; background: #0008; color: var(--fg); border: 1px solid #ffffff26; border-radius: 6px; padding: 6px; font: inherit; }
   button, select { background: #ffffff14; color: var(--fg); border: 1px solid #ffffff26; border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer; }
@@ -31,8 +36,18 @@
   .sel label { color: var(--dim); font-size: 12px; }
   #status { min-height: 1.3em; margin-top: 6px; font-size: 12px; color: var(--dim); }
   #status.err { color: #ff7a7a; }
-  #toggle { position: fixed; top: 12px; right: 12px; opacity: .6; }
-  #toggle:hover { opacity: 1; }
+  #debugBox[hidden] { display: none; }
+  #debugText { max-height: 260px; overflow: auto; background: #0008; border: 1px solid #ffffff26; border-radius: 6px; padding: 6px;
+    margin: 6px 0 0; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  #debugText:empty::before { content: "Noch keine Antwort."; color: var(--dim); }
+  @media (max-width: 600px) {
+    #panel { top: 8px; left: 8px; bottom: 8px; width: min(340px, calc(100vw - 16px)); }
+    /* 16px verhindert das automatische Hineinzoomen von iOS beim Antippen */
+    textarea, select, input, button { font-size: 16px; }
+    button { padding: 8px 12px; }
+    .slider input { height: 28px; }
+    #ausklappen { top: 8px; left: 8px; }
+  }
   .check { display: flex; gap: 6px; align-items: center; margin-top: 6px; color: var(--dim); font-size: 12px; cursor: pointer; }
   details { margin-top: 14px; }
   summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
@@ -44,9 +59,12 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<button id="toggle" title="Panel ein/aus (H)">☰</button>
+<button id="ausklappen" class="pfeil" title="Panel einblenden (H)" aria-label="Panel einblenden" hidden>▶</button>
 <div id="panel">
-  <h1>KALEIDOSKOP</h1>
+  <div class="kopf">
+    <h1>KALEIDOSKOP</h1>
+    <button id="einklappen" class="pfeil" title="Panel ausblenden (H)" aria-label="Panel ausblenden">◀</button>
+  </div>
 
   <h2>Beschreibung</h2>
   <textarea id="prompt" placeholder="z. B. langsamer Sog in ein violettes Loch mit pulsierenden Kanten"></textarea>
@@ -55,6 +73,14 @@
     <button id="describe">Erzeugen</button>
   </div>
   <div id="status"></div>
+  <label class="check"><input type="checkbox" id="debug"> Rohantwort der KI anzeigen</label>
+  <div id="debugBox" hidden>
+    <div class="row">
+      <button id="debugKopieren">Kopieren</button>
+      <button id="debugLeeren">Leeren</button>
+    </div>
+    <pre id="debugText"></pre>
+  </div>
 
   <h2>Muster</h2>
   <div class="sel"><label for="patternA">Muster A</label><select id="patternA"></select></div>
@@ -79,7 +105,7 @@
     <button id="reset">Reset</button>
     <button id="fullscreen">Vollbild</button>
   </div>
-  <div class="hint">H = Panel ein/aus · F = Vollbild · R = Zufall</div>
+  <div class="hint">Tastatur: H = Panel ein/aus · F = Vollbild · R = Zufall</div>
 </div>
 <script type="module" src="app.js"></script>
 </body>

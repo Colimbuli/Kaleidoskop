@@ -42,7 +42,10 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 - **„KI programmiert ein neues Muster“**: Die KI muss eigenen Shader-Code schreiben. Ohne diesen Haken tut sie das nur, wenn kein eingebautes Muster passt.
 - **Muster A/B + Überblendung**: fraktal, tunnel, plasma, spirale, julia, wellen und **eigenes**.
 - **Eigener Shader-Code** (aufklappbar): Hier steht der aktuelle Code. Du kannst ihn bearbeiten und mit „Kompilieren“ übernehmen; „Standard“ setzt ihn zurück. Der letzte funktionierende Code bleibt im Browser gespeichert.
-- **Tasten**: `H` blendet das Panel ein/aus, `F` schaltet Vollbild, `R` setzt Zufallswerte.
+- **Panel**: ◀ oben im Panel schiebt es nach links weg, ▶ am linken Rand holt es zurück.
+- **Knöpfe statt Tastatur** (fürs Handy): Zufall, Reset, Vollbild. Am Rechner gehen zusätzlich `H` (Panel), `F` (Vollbild) und `R` (Zufall).
+- **Vollbild auf dem iPhone**: Safari erlaubt kein Vollbild für Webseiten. Ersatz: Teilen → „Zum Home-Bildschirm“.
+- **„Rohantwort der KI anzeigen“**: zeigt die letzten 6 Antworten der KI unverändert, auch die Reparaturrunden, mit Kopieren-Knopf. Damit lassen sich Prompt und Parser am echten Verhalten des Gratis-Modells nachschärfen. Die Einstellung bleibt gespeichert.
 
 ## Eigene Muster: Absicherung
 
