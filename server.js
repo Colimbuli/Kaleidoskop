@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, sanitize, systemPrompt, nutzerPrompt,
+  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, ANREGUNGEN, sanitize, sanitizeRegler, systemPrompt, nutzerPrompt,
 } from "./public/params.js";
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -22,7 +22,7 @@ const client = new Anthropic();
 const schema = {
   type: "object",
   additionalProperties: false,
-  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl"],
+  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl", "regler"],
   properties: {
     patternA: { type: "string", enum: PATTERNS },
     patternB: { type: "string", enum: PATTERNS },
@@ -32,6 +32,21 @@ const schema = {
     ),
     comment: { type: "string" },
     glsl: { type: "string" },
+    regler: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "min", "max", "wert", "ganz"],
+        properties: {
+          name: { type: "string" },
+          min: { type: "number" },
+          max: { type: "number" },
+          wert: { type: "number" },
+          ganz: { type: "boolean" },
+        },
+      },
+    },
   },
 };
 
@@ -41,7 +56,7 @@ async function describe(anfrage) {
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    output_config: { effort: "medium", format: { type: "json_schema", schema } },
     system: systemPrompt("claude"),
     messages: [{ role: "user", content: nutzerPrompt(anfrage) }],
   });
@@ -59,7 +74,7 @@ async function describe(anfrage) {
   }
   const comment = typeof parsed.comment === "string" ? parsed.comment.slice(0, 300) : "";
   const glsl = typeof parsed.glsl === "string" ? parsed.glsl.slice(0, GLSL_MAX_ZEICHEN + 500) : "";
-  return { state: sanitize(parsed, anfrage.state), comment, glsl, roh: block.text };
+  return { state: sanitize(parsed, anfrage.state), comment, glsl, regler: sanitizeRegler(parsed.regler) || [], roh: block.text };
 }
 
 class UserError extends Error {}
@@ -104,6 +119,8 @@ async function handleDescribe(req, res) {
     neuesMuster: body.neuesMuster === true,
     eigenerCode: kurz(body.eigenerCode, GLSL_MAX_ZEICHEN + 500),
     reparatur,
+    regler: sanitizeRegler(body.regler) || [],
+    anregung: ANREGUNGEN.includes(body.anregung) ? body.anregung : "",
   };
 
   try {

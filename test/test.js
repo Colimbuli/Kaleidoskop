@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import {
-  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN,
+  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN, BEISPIELE, ANREGUNGEN, sanitizeRegler, benutzteRegler,
   sanitize, defaultState, randomState, parseKiAntwort, pruefeGlsl, systemPrompt, nutzerPrompt,
 } from "../public/params.js";
 import { bauen } from "../build.js";
@@ -114,6 +114,8 @@ for (const [name, code, muster] of [
   ["Zähler läuft rückwärts", "vec2 eigenes(vec2 p, float t) { for (int i = 0; i < 10; i--) {} return p; }", /erhöhen/],
   ["verschachtelt zu teuer", "vec2 eigenes(vec2 p, float t) { for (int i = 0; i < 64; i++) { for (int j = 0; j < 64; j++) { p += 0.1; } } return p; }", /zu teuer/],
   ["Signatur fehlt", "float f(float x) { return x; }", /eigenes/],
+  ["fbm in großer Schleife zu teuer", "vec2 eigenes(vec2 p, float t) { float v = 0.0; for (int i = 0; i < 64; i++) { v += fbm(p * float(i), 5); } return vec2(v); }", /zu teuer/],
+  ["regler neu deklariert", "vec2 eigenes(vec2 p, float t) { float regler1 = 2.0; return p * regler1; }", /regler1/],
   ["leer", "   ", /Kein Code/],
   ["zu lang", "vec2 eigenes(vec2 p, float t) { return p; }\n// " + "x".repeat(GLSL_MAX_ZEICHEN), /zu lang/],
 ]) {
@@ -124,6 +126,51 @@ for (const [name, code, muster] of [
   });
 }
 
+test("pruefeGlsl: Farbvariante eigenesFarbe und Art-Erkennung", () => {
+  assert.equal(pruefeGlsl(GLSL_STANDARD).art, "index");
+  const f = pruefeGlsl("vec3 eigenesFarbe(vec2 p, float t) { return palette(length(p)) * glow(length(p) - 0.5, 0.01); }");
+  assert.equal(f.ok, true, f.fehler);
+  assert.equal(f.art, "farbe");
+  const rumpf = pruefeGlsl("return vec3(p, 0.5);");
+  assert.equal(rumpf.art, "farbe");
+  assert.match(rumpf.code, /^vec3 eigenesFarbe\(/);
+  assert.equal(pruefeGlsl("return vec2(p.x, 1.0);").art, "index");
+});
+
+test("pruefeGlsl: fbm und voronoi zählen bei den Kosten mit", () => {
+  const ok = pruefeGlsl("vec2 eigenes(vec2 p, float t) { float v = 0.0; for (int i = 0; i < 8; i++) { v += fbm(p, 5); } return vec2(v); }");
+  assert.equal(ok.ok, true, ok.fehler);
+});
+
+test("Beispiele im Prompt bestehen die Prüfung und nutzen ihre Regler", () => {
+  assert.ok(BEISPIELE.length >= 4);
+  assert.ok(BEISPIELE.some((b) => pruefeGlsl(b.code).art === "farbe"));
+  for (const b of BEISPIELE) {
+    const r = pruefeGlsl(b.code);
+    assert.equal(r.ok, true, `${b.titel}: ${r.fehler}`);
+    assert.deepEqual(benutzteRegler(b.code), b.regler.map((_, i) => i), b.titel);
+    assert.deepEqual(sanitizeRegler(b.regler), b.regler, b.titel);
+  }
+});
+
+test("sanitizeRegler klemmt, tauscht, rundet und begrenzt", () => {
+  assert.equal(sanitizeRegler(undefined), null);
+  assert.deepEqual(sanitizeRegler([]), []);
+  const r = sanitizeRegler([
+    { name: "  Blätter  ", min: 12, max: 3, wert: 99, ganz: true },
+    { name: "x".repeat(50), min: "a", max: null, wert: "0.7" },
+    { min: 5, max: 5 },
+    "Unsinn",
+    { name: "zu viel" },
+  ]);
+  assert.equal(r.length, 4);
+  assert.deepEqual(r[0], { name: "Blätter", min: 3, max: 12, wert: 12, ganz: true });
+  assert.deepEqual(r[1], { name: "x".repeat(24), min: 0, max: 1, wert: 0.7, ganz: false });
+  assert.deepEqual(r[2], { name: "Regler 3", min: 5, max: 6, wert: 5.5, ganz: false });
+  assert.equal(r[3].name, "Regler 4");
+  assert.deepEqual(benutzteRegler("a = regler1 + regler3 * regler1; regler12; xregler2"), [0, 2]);
+});
+
 // ---------- Prompts ----------
 
 test("Prompts nennen alle Muster und Parameter", () => {
@@ -132,7 +179,11 @@ test("Prompts nennen alle Muster und Parameter", () => {
     for (const m of PATTERNS) assert.ok(p.includes(m), `${kanal}: ${m}`);
     for (const k of Object.keys(SLIDERS)) assert.ok(p.includes(k), `${kanal}: ${k}`);
     assert.ok(p.includes("vec2 eigenes(vec2 p, float t)"));
+    assert.ok(p.includes("vec3 eigenesFarbe(vec2 p, float t)"));
+    for (const b of ["fbm", "voronoi", "sdStar", "glow", "palette", "regler1"]) assert.ok(p.includes(b), `${kanal}: ${b}`);
+    for (const b of BEISPIELE) assert.ok(p.includes(b.code), `${kanal}: Beispiel ${b.titel}`);
   }
+  assert.ok(systemPrompt("perchance").includes('"regler"'));
   assert.ok(systemPrompt("perchance").includes("```glsl"));
 });
 
@@ -143,6 +194,10 @@ test("nutzerPrompt: eigener Code nur wenn aktiv oder bei Reparatur", () => {
   const rep = nutzerPrompt({ state, text: "x", reparatur: { code: "KAPUTT", fehler: "Zeile 2: Fehler" } });
   assert.ok(rep.includes("KAPUTT") && rep.includes("Zeile 2"));
   assert.ok(nutzerPrompt({ state, text: "x", neuesMuster: true }).includes("unbedingt"));
+  const mitRegler = nutzerPrompt({ state: { ...state, patternA: "eigenes" }, text: "x", eigenerCode: "CODE", regler: [{ name: "Blätter", min: 3, max: 9, wert: 5, ganz: true }] });
+  assert.ok(mitRegler.includes("Musterregler") && mitRegler.includes("Blätter"));
+  assert.ok(nutzerPrompt({ state, text: "x", anregung: ANREGUNGEN[0] }).includes(ANREGUNGEN[0]));
+  assert.ok(!nutzerPrompt({ state, text: "x", anregung: ANREGUNGEN[0], reparatur: { code: "k", fehler: "f" } }).includes(ANREGUNGEN[0]));
 });
 
 // ---------- Perchance-Bündel ----------

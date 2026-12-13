@@ -1,6 +1,7 @@
 import {
-  PATTERNS, PALETTES, SLIDERS, GLSL_STANDARD,
+  PATTERNS, PALETTES, SLIDERS, GLSL_STANDARD, GLSL_BAUSTEINE, REGLER_MAX,
   defaultState, sanitize, randomState, systemPrompt, nutzerPrompt, parseKiAntwort, pruefeGlsl,
+  sanitizeRegler, benutzteRegler, zufallsAnregung,
 } from "./params.js";
 
 // ---------- Shader ----------
@@ -35,13 +36,13 @@ vec2 fold(vec2 p, float n) {
   return r * vec2(cos(a), sin(a));
 }
 
+${GLSL_BAUSTEINE}
 `;
 
-// Hier wird zwischen Kopf und Rumpf die Funktion eigenes() eingesetzt.
+// Hier werden zwischen Kopf und Rumpf eigenes() bzw. eigenesFarbe() und der Kleber eigenesRGB() eingesetzt.
 const FRAG_RUMPF = `
-// liefert (Farbindex, Helligkeit)
+// eingebaute Muster, liefert (Farbindex, Helligkeit)
 vec2 pattern(int id, vec2 p, float t) {
-  if (id == 6) return eigenes(p, t);
   int N = int(uDetail);
   if (id == 0) { // fraktal
     vec2 q = p; float acc = 0.0; float m = 1e3;
@@ -102,6 +103,12 @@ vec2 pattern(int id, vec2 p, float t) {
   return vec2(v * 0.5 + 0.5, 0.7 + 0.3 * v);
 }
 
+vec3 farbe(int id, vec2 p, float t) {
+  if (id == 6) return eigenesRGB(p, t);
+  vec2 v = pattern(id, p, t);
+  return palette(v.x) * v.y;
+}
+
 void main() {
   float m = min(uRes.x, uRes.y);
   vec2 uv = gl_FragCoord.xy / uRes;
@@ -114,10 +121,14 @@ void main() {
   p += uWarp * 0.3 * vec2(sin(p.y * 3.0 + t), cos(p.x * 3.0 - t * 0.8));
   p = fold(p, uSym);
 
-  vec2 v = mix(pattern(uPatA, p, t), pattern(uPatB, p, t), uMix);
-
-  vec3 col = uPa + uPb * cos(TAU * (uPc * (v.x + uHue + uClock * uColorSpeed * 0.1) + uPd));
-  col *= v.y;
+  vec3 col;
+  if (uPatA != 6 && uPatB != 6) {
+    // zwei eingebaute Muster: im Farbindex überblenden (läuft durch die Palette)
+    vec2 v = uMix < 0.001 ? pattern(uPatA, p, t) : uMix > 0.999 ? pattern(uPatB, p, t) : mix(pattern(uPatA, p, t), pattern(uPatB, p, t), uMix);
+    col = palette(v.x) * v.y;
+  } else {
+    col = uMix < 0.001 ? farbe(uPatA, p, t) : uMix > 0.999 ? farbe(uPatB, p, t) : mix(farbe(uPatA, p, t), farbe(uPatB, p, t), uMix);
+  }
   col = (col - 0.5) * uContrast + 0.5;
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(l), col, uSat);
@@ -160,7 +171,11 @@ if (!gl) {
 
 // Zeilen vor dem eingesetzten Code, damit Fehlermeldungen Zeilen des KI-Codes nennen.
 const EIGEN_OFFSET = FRAG_KOPF.split("\n").length;
-const baueFrag = (code) => FRAG_KOPF + "\n" + code + "\n" + FRAG_RUMPF;
+const KLEBER = {
+  index: "vec3 eigenesRGB(vec2 p, float t) { vec2 v = eigenes(p, t); return palette(v.x) * clamp(v.y, 0.0, 1.5); }",
+  farbe: "vec3 eigenesRGB(vec2 p, float t) { return eigenesFarbe(p, t); }",
+};
+const baueFrag = (code, art = "index") => FRAG_KOPF + "\n" + code + "\n" + KLEBER[art] + "\n" + FRAG_RUMPF;
 
 function compile(type, src) {
   const s = gl.createShader(type);
@@ -214,6 +229,7 @@ function fehlerAufCode(log) {
 }
 
 const K_GLSL = "kaleidoskop.glsl";
+const K_REGLER = "kaleidoskop.regler";
 const K_ABSTURZ = "kaleidoskop.absturz";
 const speicher = {
   lies(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -224,13 +240,33 @@ const speicher = {
 let scene = program(baueFrag(GLSL_STANDARD));
 let eigenerCode = GLSL_STANDARD;
 
+// Musterregler: von der KI pro Muster festgelegt, im Shader regler1..regler4.
+// defs[i] = { name, min, max, wert, ganz } oder undefined; ziel = Reglerstellung, wert = gerenderter (gleitender) Wert.
+const regler = { defs: [], ziel: [0.5, 0.5, 0.5, 0.5], wert: [0.5, 0.5, 0.5, 0.5] };
+const reglerDef = (i) => regler.defs[i] || { name: `Regler ${i + 1}`, min: 0, max: 1, wert: 0.5, ganz: false };
+function setzeRegler(liste, sanft = false) {
+  regler.defs = liste.slice(0, REGLER_MAX);
+  for (let i = 0; i < REGLER_MAX; i++) {
+    regler.ziel[i] = reglerDef(i).wert;
+    if (!sanft) regler.wert[i] = regler.ziel[i];
+  }
+  speichereRegler();
+  zeigeRegler();
+}
+// Liste für den Prompt: aktuelle Stellungen statt Startwerte
+const reglerFuerKi = () => regler.defs.map((d, i) => ({ ...d, wert: regler.ziel[i] }));
+function speichereRegler() {
+  if (regler.defs.length) speicher.schreib(K_REGLER, JSON.stringify(reglerFuerKi()));
+  else speicher.weg(K_REGLER);
+}
+
 // Prüft und kompiliert Code für eigenes(). Bei Erfolg wird er sofort aktiv. Liefert { ok, code, fehler }.
 function setzeEigenesMuster(roh) {
   const pruefung = pruefeGlsl(roh);
   if (!pruefung.ok) return pruefung;
   let neu;
   try {
-    neu = program(baueFrag(pruefung.code));
+    neu = program(baueFrag(pruefung.code, pruefung.art));
   } catch (e) {
     return { ok: false, code: pruefung.code, fehler: fehlerAufCode(e.message) };
   }
@@ -240,6 +276,7 @@ function setzeEigenesMuster(roh) {
   if (eigenerCode === GLSL_STANDARD) speicher.weg(K_GLSL);
   else speicher.schreib(K_GLSL, eigenerCode);
   wache.start();
+  zeigeRegler();
   return pruefung;
 }
 
@@ -345,7 +382,7 @@ for (const [key, d] of Object.entries(SLIDERS)) {
 function fillSelect(id, values) {
   const sel = $(id);
   for (const v of values) sel.add(new Option(v, v));
-  sel.addEventListener("change", () => { target[id] = sel.value; shown[id] = sel.value; });
+  sel.addEventListener("change", () => { target[id] = sel.value; shown[id] = sel.value; zeigeRegler(); });
 }
 fillSelect("patternA", PATTERNS);
 fillSelect("patternB", PATTERNS);
@@ -361,6 +398,41 @@ function syncUI() {
   $("patternA").value = target.patternA;
   $("patternB").value = target.patternB;
   $("palette").value = target.palette;
+  zeigeRegler();
+}
+
+// Regler des eigenen Musters: nur die, die der Code benutzt, und nur, wenn das Muster gewählt ist.
+function zeigeRegler() {
+  const box = document.getElementById("musterRegler");
+  if (!box) return;
+  const aktiv = target.patternA === "eigenes" || target.patternB === "eigenes";
+  const benutzt = aktiv ? benutzteRegler(eigenerCode) : [];
+  box.hidden = !benutzt.length;
+  const liste = box.querySelector(".liste");
+  liste.textContent = "";
+  for (const i of benutzt) {
+    const d = reglerDef(i);
+    const schritt = d.ganz ? 1 : (d.max - d.min) / 200;
+    const zeigeWert = (v) => (d.ganz ? String(Math.round(v)) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+    const wrap = document.createElement("div");
+    wrap.className = "slider";
+    const label = document.createElement("label");
+    label.htmlFor = `r-${i}`;
+    label.textContent = d.name;           // Name kommt von der KI: nur als Text einsetzen
+    label.title = `regler${i + 1}`;
+    const out = document.createElement("output");
+    out.textContent = zeigeWert(regler.ziel[i]);
+    const input = document.createElement("input");
+    Object.assign(input, { type: "range", id: `r-${i}`, min: d.min, max: d.max, step: schritt });
+    input.value = regler.ziel[i];
+    input.addEventListener("input", () => {
+      regler.ziel[i] = regler.wert[i] = Number(input.value);
+      out.textContent = zeigeWert(regler.ziel[i]);
+    });
+    input.addEventListener("change", speichereRegler);
+    wrap.append(label, out, input);
+    liste.appendChild(wrap);
+  }
 }
 syncUI();
 
@@ -683,7 +755,7 @@ async function ladeModelle() {
 function auswerten(antwort) {
   const { daten, glsl } = parseKiAntwort(antwort);
   if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen (Details: „Rohantwort der KI anzeigen“).");
-  return { daten, glsl, comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
+  return { daten, glsl, regler: sanitizeRegler(daten?.regler), comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
 }
 
 // Eine KI-Runde. Liefert { daten, glsl, comment }.
@@ -709,7 +781,7 @@ async function ki(anfrage, quelle) {
   const data = await res.json().catch(() => ({}));
   if (typeof data.roh === "string") merkeRoh(anfrage, data.roh, name);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { daten: data.state, glsl: data.glsl || "", comment: data.comment || "" };
+  return { daten: data.state, glsl: data.glsl || "", regler: sanitizeRegler(data.regler), comment: data.comment || "" };
 }
 
 async function describe(quelle = kiEinst.quelle) {
@@ -723,20 +795,23 @@ async function describe(quelle = kiEinst.quelle) {
   zeigeGlslFehler("");
   setStatus(`${name} denkt …`);
   try {
-    const anfrage = { text, state: target, neuesMuster, eigenerCode };
+    const anfrage = { text, state: target, neuesMuster, eigenerCode, regler: reglerFuerKi(), anregung: zufallsAnregung() };
     const antwort = await ki(anfrage, quelle);
     const neu = sanitize(antwort.daten, target);
     let meldung = antwort.comment || "Übernommen.";
 
     if (antwort.glsl) {
+      let neueRegler = antwort.regler || [];
       let r = setzeEigenesMuster(antwort.glsl);
       if (!r.ok) {
         setStatus(`Shader fehlerhaft, ${name} korrigiert …`);
-        const zweit = await ki({ ...anfrage, state: neu, reparatur: { code: r.code || antwort.glsl, fehler: r.fehler } }, quelle);
+        const zweit = await ki({ ...anfrage, state: neu, regler: neueRegler, reparatur: { code: r.code || antwort.glsl, fehler: r.fehler } }, quelle);
         if (zweit.glsl) r = setzeEigenesMuster(zweit.glsl);
         else r = { ok: false, fehler: "Keine Korrektur geliefert." };
+        if (zweit.regler?.length) neueRegler = zweit.regler;
       }
       if (r.ok) {
+        setzeRegler(neueRegler);
         editor.value = eigenerCode;
         zeigeGlslFehler("");
         if (neu.patternA !== "eigenes" && neu.patternB !== "eigenes") neu.patternA = "eigenes";
@@ -745,8 +820,10 @@ async function describe(quelle = kiEinst.quelle) {
         zeigeGlslFehler(r.fehler);
         meldung += " Das eigene Muster ließ sich nicht kompilieren und wurde verworfen (Details unter „Eigener Shader-Code“).";
       }
-    } else if (neuesMuster) {
-      meldung += ` ${name} hat keinen Shader-Code geliefert.`;
+    } else {
+      // Folgewunsch ohne neuen Code: nur die Reglerstellungen übernehmen (gleitend)
+      if (antwort.regler?.length && regler.defs.length) setzeRegler(antwort.regler, true);
+      if (neuesMuster) meldung += ` ${name} hat keinen Shader-Code geliefert.`;
     }
 
     setState(neu, true);
@@ -925,12 +1002,17 @@ $("kompilieren").addEventListener("click", () => {
 });
 $("glslStandard").addEventListener("click", () => {
   setzeEigenesMuster(GLSL_STANDARD);
+  setzeRegler([]);
   editor.value = eigenerCode;
   zeigeGlslFehler("");
 });
 
 // gespeichertes Muster vom letzten Besuch
 {
+  try {
+    const r = sanitizeRegler(JSON.parse(speicher.lies(K_REGLER) || "null"));
+    if (r) setzeRegler(r);
+  } catch { speicher.weg(K_REGLER); }
   const gespeichert = speicher.lies(K_GLSL);
   if (gespeichert) {
     const r = setzeEigenesMuster(gespeichert);
@@ -997,6 +1079,9 @@ function step(now) {
   wache.messe(dtRoh);
   last = now;
 
+  const kr = 1 - Math.pow(0.05, dt);
+  for (let i = 0; i < REGLER_MAX; i++) regler.wert[i] += (regler.ziel[i] - regler.wert[i]) * kr;
+
   // weicher Übergang zu neuen Werten (~1,5 s)
   if (tween > 0) {
     tween = Math.max(0, tween - dt / 1.5);
@@ -1045,6 +1130,7 @@ function render(clock) {
   gl.uniform1f(u.uContrast, s.contrast);
   gl.uniform1f(u.uPulse, s.pulse);
   gl.uniform1f(u.uFeedback, s.feedback);
+  for (let i = 0; i < REGLER_MAX; i++) if (u[`regler${i + 1}`]) gl.uniform1f(u[`regler${i + 1}`], regler.wert[i]);
   const pal = PALETTES[s.palette];
   gl.uniform3fv(u.uPa, pal.a);
   gl.uniform3fv(u.uPb, pal.b);

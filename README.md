@@ -39,7 +39,8 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 ## Bedienung
 
 - **Beschreibung**: Freitext eingeben, dann „Erzeugen“ oder Strg+Enter. Relative Wünsche wie „schneller“, „mehr Rot“ oder „ruhiger“ verändern den aktuellen Zustand.
-- **„KI programmiert ein neues Muster“**: Die KI muss eigenen Shader-Code schreiben. Ohne diesen Haken tut sie das nur, wenn kein eingebautes Muster passt.
+- **Neue Szene = neues Muster**: Bei einer neuen Szenenbeschreibung schreibt die KI eigenen Shader-Code; bei Anpassungen („schneller“, „mehr Blätter“) ändert sie nur Werte. Der Haken **„KI programmiert ein neues Muster“** erzwingt neuen Code.
+- **Musterregler**: Zu jedem eigenen Muster legt die KI bis zu 4 eigene Regler an (z. B. „Zacken“, „Zellgröße“). Sie erscheinen unter „Musterregler“, solange das eigene Muster gewählt ist, und werden mit dem Muster gespeichert. Folgewünsche verstellt die KI über diese Regler, ohne neuen Code.
 - **Muster A/B + Überblendung**: fraktal, tunnel, plasma, spirale, julia, wellen und **eigenes**.
 - **Eigener Shader-Code** (aufklappbar): Hier steht der aktuelle Code. Du kannst ihn bearbeiten und mit „Kompilieren“ übernehmen; „Standard“ setzt ihn zurück. Der letzte funktionierende Code bleibt im Browser gespeichert.
 - **Panel**: ◀ oben im Panel schiebt es nach links weg, ▶ am linken Rand holt es zurück.
@@ -64,13 +65,15 @@ Bei **„Anbieter“** stehen Claude (Anthropic), Google Gemini, OpenRouter, Gro
 
 ## Eigene Muster: Absicherung
 
-Die KI schreibt nur die Funktion `vec2 eigenes(vec2 p, float t)` und keinen ganzen Shader. Bevor der Code ins Bild kommt, durchläuft er diese Schritte:
+Die KI schreibt nur eine Funktion und keinen ganzen Shader: entweder `vec2 eigenes(vec2 p, float t)` (Farbindex + Helligkeit, die Palette färbt) oder `vec3 eigenesFarbe(vec2 p, float t)` (eigene Farben).
+
+Damit die Muster nicht alle gleich aussehen, bekommt sie fertige Bausteine (`GLSL_BAUSTEINE` in `params.js`: Rauschen, fbm, Voronoi, Abstandsfunktionen für Kreis/Box/Linie/Stern, `tile`, `polar`, `glow`, `band`, `palette`, `hsv2rgb`), vier getestete Beispiele in verschiedenen Stilen, Gestaltungsregeln und pro Anfrage eine zufällige Technik-Anregung. Die Regler stehen im Code als `regler1` bis `regler4` bereit. Bevor der Code ins Bild kommt, durchläuft er diese Schritte:
 
 1. **Prüfung** (`pruefeGlsl` in `params.js`):
-   - Höchstens 3000 Zeichen.
+   - Höchstens 4000 Zeichen.
    - Kein `while`/`do`/`uniform`/`texture`/`main`/`#`/`gl_`.
    - `for`-Schleifen nur mit fester Grenze bis 64.
-   - Verschachtelte Schleifen zusammen höchstens 512 Durchläufe pro Pixel.
+   - Verschachtelte Schleifen zusammen höchstens 512 Durchläufe pro Pixel; `fbm` zählt als 8, `voronoi` als 9.
 2. **Kompilieren** in einem separaten Programm. Die Fehlermeldungen werden auf die Zeilen des KI-Codes umgerechnet.
 3. **Reparatur**: Scheitert Schritt 1 oder 2, geht die Fehlermeldung **einmal** an die KI zurück. Scheitert auch der zweite Versuch, wird der Code verworfen, und die übrigen Parameter gelten trotzdem.
 4. **Wache**: Fällt die Bildrate mit dem neuen Muster unter etwa 4 fps, wird es durch den Standard ersetzt. Verliert der Browser den WebGL-Kontext, wird der Code vergessen und die Seite neu geladen.
