@@ -1,7 +1,7 @@
 import {
   PATTERNS, PALETTES, SLIDERS, GLSL_STANDARD, GLSL_BAUSTEINE, REGLER_MAX,
   defaultState, sanitize, randomState, systemPrompt, nutzerPrompt, parseKiAntwort, pruefeGlsl,
-  sanitizeRegler, benutzteRegler, zufallsAnregung,
+  sanitizeRegler, benutzteRegler, zufallsAnregung, sanitizeBildprompt,
 } from "./params.js";
 
 // ---------- Shader ----------
@@ -103,8 +103,26 @@ vec2 pattern(int id, vec2 p, float t) {
   return vec2(v * 0.5 + 0.5, 0.7 + 0.3 * v);
 }
 
+// Farbton drehen (YIQ), damit Farbverschiebung und Farbtempo auch auf Bilder wirken
+vec3 farbton(vec3 c, float h) {
+  const mat3 zuYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
+  const mat3 zuRGB = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 yiq = zuYIQ * c;
+  yiq.yz = rot(-h * TAU) * yiq.yz;
+  return zuRGB * yiq;
+}
+
+// Muster "bild": das Bild treibt langsam durch das Kaleidoskop
+vec3 bildMuster(vec2 p, float t) {
+  vec2 q = rot(t * 0.04) * p * 0.75 + 0.3 * vec2(sin(t * 0.07), cos(t * 0.05));
+  vec3 c = bild(q);
+  // nur die feste Farbverschiebung: ein Farbtempo würde die Bildfarben laufend verfälschen
+  return uPalBild > 0.5 || uHue < 0.001 ? c : farbton(c, uHue);
+}
+
 vec3 farbe(int id, vec2 p, float t) {
   if (id == 6) return eigenesRGB(p, t);
+  if (id == 7) return bildMuster(p, t);
   vec2 v = pattern(id, p, t);
   return palette(v.x) * v.y;
 }
@@ -122,7 +140,7 @@ void main() {
   p = fold(p, uSym);
 
   vec3 col;
-  if (uPatA != 6 && uPatB != 6) {
+  if (uPatA < 6 && uPatB < 6) {
     // zwei eingebaute Muster: im Farbindex überblenden (läuft durch die Palette)
     vec2 v = uMix < 0.001 ? pattern(uPatA, p, t) : uMix > 0.999 ? pattern(uPatB, p, t) : mix(pattern(uPatA, p, t), pattern(uPatB, p, t), uMix);
     col = palette(v.x) * v.y;
@@ -755,7 +773,7 @@ async function ladeModelle() {
 function auswerten(antwort) {
   const { daten, glsl } = parseKiAntwort(antwort);
   if (!daten && !glsl) throw new Error("Die Antwort der KI war nicht lesbar. Bitte noch einmal versuchen (Details: „Rohantwort der KI anzeigen“).");
-  return { daten, glsl, regler: sanitizeRegler(daten?.regler), comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
+  return { daten, glsl, regler: sanitizeRegler(daten?.regler), bildprompt: sanitizeBildprompt(daten?.bildprompt), comment: typeof daten?.comment === "string" ? daten.comment.slice(0, 300) : "" };
 }
 
 // Eine KI-Runde. Liefert { daten, glsl, comment }.
@@ -781,7 +799,7 @@ async function ki(anfrage, quelle) {
   const data = await res.json().catch(() => ({}));
   if (typeof data.roh === "string") merkeRoh(anfrage, data.roh, name);
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { daten: data.state, glsl: data.glsl || "", regler: sanitizeRegler(data.regler), comment: data.comment || "" };
+  return { daten: data.state, glsl: data.glsl || "", regler: sanitizeRegler(data.regler), bildprompt: sanitizeBildprompt(data.bildprompt), comment: data.comment || "" };
 }
 
 async function describe(quelle = kiEinst.quelle) {
@@ -795,7 +813,12 @@ async function describe(quelle = kiEinst.quelle) {
   zeigeGlslFehler("");
   setStatus(`${name} denkt …`);
   try {
-    const anfrage = { text, state: target, neuesMuster, eigenerCode, regler: reglerFuerKi(), anregung: zufallsAnregung() };
+    const mitBild = $("mitBild").checked;
+    const bildDa = bilder.da && !!bilder.liste[bilder.akt];
+    const anfrage = {
+      text, state: target, neuesMuster, eigenerCode, regler: reglerFuerKi(), anregung: zufallsAnregung(),
+      mitBild, bildDa, bildPrompt: bildDa ? bilder.liste[bilder.akt].prompt : "",
+    };
     const antwort = await ki(anfrage, quelle);
     const neu = sanitize(antwort.daten, target);
     let meldung = antwort.comment || "Übernommen.";
@@ -827,6 +850,17 @@ async function describe(quelle = kiEinst.quelle) {
     }
 
     setState(neu, true);
+    if (antwort.bildprompt) {
+      $("bildPrompt").value = antwort.bildprompt;
+      meldung += " Bild wird gezeichnet (siehe „Bilder“) …";
+      zeichneBild(antwort.bildprompt).then((ok) => {
+        if (status.textContent.endsWith("Bild wird gezeichnet (siehe „Bilder“) …")) {
+          setStatus(status.textContent.replace(/ Bild wird gezeichnet.*$/, ok ? " Bild ist da." : ` Bild fehlgeschlagen: ${$("bildStatus").textContent}`), !ok);
+        }
+      });
+    } else if (mitBild) {
+      meldung += ` ${name} hat keinen Bildprompt geliefert.`;
+    }
     setStatus(meldung);
   } catch (e) {
     setStatus(`Fehler (${name}): ${e.message}`, true);
@@ -1025,6 +1059,357 @@ $("glslStandard").addEventListener("click", () => {
   }
 }
 
+// ---------- Bilder ----------
+// Generierte oder hochgeladene Standbilder dienen als Material: Muster "bild" (Kaleidoskop),
+// Palette "bild" (Farben des Bildes) und Baustein bild() in eigenen Mustern.
+// Zwei Texturen für weiches Überblenden, eine 256×1-Textur für die Bildpalette.
+const K_BILDER = "kaleidoskop.bilder";
+const K_BILDQUELLE = "kaleidoskop.bildquelle";
+const BILD_MAX = 6;
+const BILD_KANTE = 768;
+const BILD_UEBERBLENDEN_S = 2.5;
+const BILD_NEGATIV = "text, letters, watermark, signature, blurry, low quality";
+
+function neueTextur(wrap) {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  gl.activeTexture(gl.TEXTURE0);
+  return tex;
+}
+
+const bilder = {
+  liste: [],          // { src (JPEG-data-URL), prompt }
+  akt: -1,
+  tex: [neueTextur(gl.MIRRORED_REPEAT), neueTextur(gl.MIRRORED_REPEAT)],
+  palTex: neueTextur(gl.REPEAT),
+  mix: 0,             // 0 = tex[0], 1 = tex[1]; während des Überblendens steigend
+  blendet: false,
+  da: false,
+  wechselS: 0,
+  seitWechsel: 0,
+  zeichnet: false,
+};
+
+function texturAusCanvas(tex, quelle) {
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, quelle);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+// Hauptfarben per k-means, nach Farbton geordnet, als geschlossener Verlauf (die Palette wiederholt sich).
+// Stichprobe ohne Glättung, damit Kanten nicht zu Mischfarben verschwimmen; Startzentren möglichst
+// verschieden (jeweils die Farbe, die am weitesten von den bisherigen entfernt ist).
+function paletteAusBild(quelle) {
+  const N = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingEnabled = false;
+  g.drawImage(quelle, 0, 0, N, N);
+  const d = g.getImageData(0, 0, N, N).data;
+  const px = [];
+  for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2]]);
+  const abstand = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  const buntheit = (p) => Math.max(...p) - Math.min(...p);
+  const K = 6;
+  let zentren = [px.reduce((a, b) => (buntheit(b) > buntheit(a) ? b : a)).slice()];
+  while (zentren.length < K) {
+    let best = px[0], bd = -1;
+    for (const p of px) {
+      const dd = Math.min(...zentren.map((z) => abstand(p, z)));
+      if (dd > bd) { bd = dd; best = p; }
+    }
+    if (bd < 400) break;                 // keine deutlich neue Farbe mehr
+    zentren.push(best.slice());
+  }
+  for (let runde = 0; runde < 10; runde++) {
+    const summe = zentren.map(() => [0, 0, 0, 0]);
+    for (const p of px) {
+      let best = 0, bd = Infinity;
+      zentren.forEach((z, k) => {
+        const dd = (p[0] - z[0]) ** 2 + (p[1] - z[1]) ** 2 + (p[2] - z[2]) ** 2;
+        if (dd < bd) { bd = dd; best = k; }
+      });
+      const s = summe[best];
+      s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++;
+    }
+    zentren = summe.filter((s) => s[3] > 0).map((s) => [s[0] / s[3], s[1] / s[3], s[2] / s[3]]);
+  }
+  const farbton = (z) => Math.atan2(Math.sqrt(3) * (z[1] - z[2]), 2 * z[0] - z[1] - z[2]);
+  zentren.sort((a, b) => farbton(a) - farbton(b));
+  const W = 256;
+  const daten = new Uint8Array(W * 4);
+  for (let x = 0; x < W; x++) {
+    const pos = (x / W) * zentren.length;
+    const i = Math.floor(pos);
+    const f = pos - i;
+    const w = f * f * (3 - 2 * f);
+    const a = zentren[i], b = zentren[(i + 1) % zentren.length];
+    for (let k = 0; k < 3; k++) daten[x * 4 + k] = Math.round(a[k] + (b[k] - a[k]) * w);
+    daten[x * 4 + 3] = 255;
+  }
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(gl.TEXTURE_2D, bilder.palTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, daten);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+// Beliebige Bildquelle → quadratisch beschnittenes Canvas (BILD_KANTE) + JPEG-data-URL zum Speichern.
+function quadrat(quelle) {
+  const w = quelle.width, h = quelle.height;
+  const k = Math.min(w, h);
+  const c = document.createElement("canvas");
+  c.width = c.height = Math.min(BILD_KANTE, k);
+  c.getContext("2d").drawImage(quelle, (w - k) / 2, (h - k) / 2, k, k, 0, 0, c.width, c.height);
+  return { canvas: c, src: c.toDataURL("image/jpeg", 0.85) };
+}
+
+async function bitmapAus(src) {
+  if (src instanceof Blob) return createImageBitmap(src);
+  try {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await createImageBitmap(await r.blob());
+  } catch (e) {
+    // Fremdadresse ohne fetch-Freigabe: als <img> mit CORS versuchen
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = src;
+    await img.decode().catch(() => { throw new Error(`Bild ließ sich nicht laden (${e.message}).`); });
+    return img;
+  }
+}
+
+function speichereBilder() {
+  const daten = () => JSON.stringify({ akt: bilder.akt, liste: bilder.liste });
+  for (;;) {
+    try { localStorage.setItem(K_BILDER, daten()); return; } catch { /* voll oder privat */ }
+    if (bilder.liste.length <= 1) { speicher.weg(K_BILDER); return; }
+    bilder.liste.shift();               // ältestes opfern, bis es passt
+    bilder.akt = Math.max(0, bilder.akt - 1);
+    zeigeBildListe();
+  }
+}
+
+// Bild i anzeigen; mit sanft über BILD_UEBERBLENDEN_S überblenden.
+async function zeigeBild(i, sanft = true) {
+  const eintrag = bilder.liste[i];
+  if (!eintrag) return;
+  const quelle = await bitmapAus(eintrag.src);
+  if (bilder.blendet) {                 // laufende Überblendung abschließen
+    bilder.tex.reverse();
+    bilder.blendet = false;
+    bilder.mix = 0;
+  }
+  if (sanft && bilder.da) {
+    texturAusCanvas(bilder.tex[1], quelle);
+    bilder.mix = 0;
+    bilder.blendet = true;
+  } else {
+    texturAusCanvas(bilder.tex[0], quelle);
+    bilder.mix = 0;
+  }
+  paletteAusBild(quelle);
+  bilder.da = true;
+  bilder.akt = i;
+  bilder.seitWechsel = 0;
+  speichereBilder();
+  zeigeBildListe();
+}
+
+function bildSchritt(dt) {
+  if (bilder.blendet) {
+    bilder.mix += dt / BILD_UEBERBLENDEN_S;
+    if (bilder.mix >= 1) {
+      bilder.tex.reverse();
+      bilder.mix = 0;
+      bilder.blendet = false;
+    }
+  }
+  if (bilder.wechselS > 0 && bilder.liste.length > 1 && !document.hidden) {
+    bilder.seitWechsel += dt;
+    if (bilder.seitWechsel >= bilder.wechselS) {
+      bilder.seitWechsel = 0;
+      zeigeBild((bilder.akt + 1) % bilder.liste.length).catch((e) => setBildStatus(e.message, true));
+    }
+  }
+}
+
+async function bildHinzu(quelle, prompt) {
+  const { src } = quadrat(quelle);
+  bilder.liste.push({ src, prompt: prompt || "" });
+  while (bilder.liste.length > BILD_MAX) bilder.liste.shift();
+  await zeigeBild(bilder.liste.length - 1, true);
+}
+
+function bildEntfernen(i) {
+  bilder.liste.splice(i, 1);
+  if (!bilder.liste.length) {
+    bilder.akt = -1;
+    bilder.da = false;
+    bilder.blendet = false;
+    speicher.weg(K_BILDER);
+    zeigeBildListe();
+    return;
+  }
+  if (i === bilder.akt) zeigeBild(Math.min(i, bilder.liste.length - 1), true).catch((e) => setBildStatus(e.message, true));
+  else {
+    if (i < bilder.akt) bilder.akt--;
+    speichereBilder();
+    zeigeBildListe();
+  }
+}
+
+function zeigeBildListe() {
+  const box = $("bildListe");
+  box.textContent = "";
+  bilder.liste.forEach((b, i) => {
+    const kachel = document.createElement("div");
+    kachel.className = "bild" + (i === bilder.akt ? " akt" : "");
+    kachel.title = b.prompt || "eigenes Foto";
+    const img = document.createElement("img");
+    img.src = b.src;
+    img.alt = b.prompt || "Bild";
+    const weg = document.createElement("button");
+    weg.className = "weg";
+    weg.textContent = "×";
+    weg.title = "Bild entfernen";
+    weg.addEventListener("click", (e) => { e.stopPropagation(); bildEntfernen(i); });
+    kachel.addEventListener("click", () => zeigeBild(i, true).catch((e) => setBildStatus(e.message, true)));
+    kachel.append(img, weg);
+    box.appendChild(kachel);
+  });
+  const akt = bilder.liste[bilder.akt];
+  $("bildAnzeige").textContent = bilder.liste.length ? `${bilder.akt + 1} von ${bilder.liste.length}` : "keins";
+  if (akt && akt.prompt && document.activeElement !== $("bildPrompt")) $("bildPrompt").value = akt.prompt;
+}
+
+function setBildStatus(text, fehler = false) {
+  $("bildStatus").textContent = text;
+  $("bildStatus").className = fehler ? "hint err" : "hint";
+}
+
+const mitTimeout = (promise, ms, was) => Promise.race([
+  promise,
+  new Promise((_, rej) => setTimeout(() => rej(new Error(`${was}: keine Antwort nach ${Math.round(ms / 1000)} s.`)), ms)),
+]);
+
+const BILDQUELLEN = {
+  perchance: {
+    name: "Perchance (Standard)",
+    nurPerchance: true,
+    async zeichne(prompt) {
+      if (typeof window.image !== "function") {
+        throw new Error("Bild-Plugin fehlt. Linke Seite: Zeile „image = {import:text-to-image-plugin}“ ergänzen, rechte Seite durch die neue Ladeschale ersetzen.");
+      }
+      const seed = Math.floor(Math.random() * 1e9);
+      // Zusatzwerte nimmt das Plugin in der Schreibweise (name:::wert) im Prompt entgegen (wie in PROXIMA).
+      const r = await mitTimeout(Promise.resolve(window.image({ prompt: `${prompt} (negativePrompt:::${BILD_NEGATIV}) (seed:::${seed})` })), 180000, "Bild-Plugin");
+      const src = typeof r === "string" ? r : r && (r.dataUrl || r.url || r.imageUrl || r.src);
+      if (!src) throw new Error("Das Bild-Plugin lieferte keine Bilddaten.");
+      return bitmapAus(src);
+    },
+  },
+  pollinations: {
+    name: "Pollinations (frei)",
+    async zeichne(prompt) {
+      const seed = Math.floor(Math.random() * 1e9);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 550))}?width=${BILD_KANTE}&height=${BILD_KANTE}&seed=${seed}&nologo=true`;
+      const ab = new AbortController();
+      const timer = setTimeout(() => ab.abort(), 120000);
+      let r;
+      try {
+        r = await fetch(url, { signal: ab.signal });
+      } catch (e) {
+        throw new Error(e.name === "AbortError" ? "Pollinations: keine Antwort nach 120 s."
+          : "Pollinations nicht erreichbar oder blockiert den Zugriff aus dem Browser (CORS).");
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!r.ok) throw new Error(`Pollinations: HTTP ${r.status}. Anderen Prompt oder später nochmal versuchen.`);
+      return createImageBitmap(await r.blob());
+    },
+  },
+};
+
+// Zeichnet ein Bild mit der gewählten Quelle und blendet es ein. Liefert true bei Erfolg.
+async function zeichneBild(prompt) {
+  prompt = sanitizeBildprompt(prompt);
+  if (!prompt) { setBildStatus("Erst einen Bildprompt eintragen.", true); return false; }
+  if (bilder.zeichnet) { setBildStatus("Es wird schon ein Bild gezeichnet …"); return false; }
+  const quelle = BILDQUELLEN[$("bildQuelle").value] || BILDQUELLEN.pollinations;
+  bilder.zeichnet = true;
+  $("bildZeichnen").disabled = true;
+  const start = performance.now();
+  setBildStatus(`${quelle.name} zeichnet …`);
+  try {
+    const bmp = await quelle.zeichne(prompt);
+    await bildHinzu(bmp, prompt);
+    setBildStatus(`Bild fertig (${Math.round((performance.now() - start) / 1000)} s).`);
+    return true;
+  } catch (e) {
+    setBildStatus(e.message, true);
+    return false;
+  } finally {
+    bilder.zeichnet = false;
+    $("bildZeichnen").disabled = false;
+  }
+}
+
+{
+  const sel = $("bildQuelle");
+  for (const [id, q] of Object.entries(BILDQUELLEN)) {
+    if (q.nurPerchance && !AUF_PERCHANCE) continue;
+    sel.add(new Option(q.name, id));
+  }
+  const gemerkt = speicher.lies(K_BILDQUELLE);
+  sel.value = gemerkt && [...sel.options].some((o) => o.value === gemerkt) ? gemerkt : sel.options[0].value;
+  sel.addEventListener("change", () => speicher.schreib(K_BILDQUELLE, sel.value));
+
+  $("bildZeichnen").addEventListener("click", () => zeichneBild($("bildPrompt").value));
+  $("bildHochladen").addEventListener("click", () => $("bildDatei").click());
+  $("bildDatei").addEventListener("change", async (e) => {
+    const datei = e.target.files?.[0];
+    e.target.value = "";
+    if (!datei) return;
+    try {
+      await bildHinzu(await createImageBitmap(datei), "");
+      setBildStatus("Foto übernommen.");
+    } catch (err) {
+      setBildStatus(`Foto ließ sich nicht lesen (${err.message}).`, true);
+    }
+  });
+  $("bildWechsel").addEventListener("change", (e) => {
+    bilder.wechselS = Number(e.target.value);
+    bilder.seitWechsel = 0;
+  });
+
+  // gespeicherte Bilder vom letzten Besuch
+  try {
+    const g = JSON.parse(speicher.lies(K_BILDER) || "null");
+    if (g && Array.isArray(g.liste)) {
+      bilder.liste = g.liste.filter((b) => b && typeof b.src === "string" && b.src.startsWith("data:image/")).slice(-BILD_MAX)
+        .map((b) => ({ src: b.src, prompt: sanitizeBildprompt(b.prompt) }));
+      if (bilder.liste.length) {
+        const i = Number.isInteger(g.akt) && g.akt >= 0 && g.akt < bilder.liste.length ? g.akt : bilder.liste.length - 1;
+        zeigeBild(i, false).catch(() => {});
+      }
+    }
+  } catch { speicher.weg(K_BILDER); }
+  zeigeBildListe();
+}
+
 $("describe").addEventListener("click", () => describe());
 $("prompt").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) describe();
@@ -1079,6 +1464,7 @@ function step(now) {
   wache.messe(dtRoh);
   last = now;
 
+  bildSchritt(dt);
   const kr = 1 - Math.pow(0.05, dt);
   for (let i = 0; i < REGLER_MAX; i++) regler.wert[i] += (regler.ziel[i] - regler.wert[i]) * kr;
 
@@ -1131,6 +1517,18 @@ function render(clock) {
   gl.uniform1f(u.uPulse, s.pulse);
   gl.uniform1f(u.uFeedback, s.feedback);
   for (let i = 0; i < REGLER_MAX; i++) if (u[`regler${i + 1}`]) gl.uniform1f(u[`regler${i + 1}`], regler.wert[i]);
+  // Bilder auf Einheit 1/2, Bildpalette auf 3 (0 ist das Nachleuchten)
+  [bilder.tex[0], bilder.tex[1], bilder.palTex].forEach((tex, i) => {
+    gl.activeTexture(gl.TEXTURE1 + i);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+  });
+  gl.activeTexture(gl.TEXTURE0);
+  if (u.uBild0) gl.uniform1i(u.uBild0, 1);
+  if (u.uBild1) gl.uniform1i(u.uBild1, 2);
+  if (u.uPalTex) gl.uniform1i(u.uPalTex, 3);
+  if (u.uBildMix) gl.uniform1f(u.uBildMix, bilder.blendet ? bilder.mix : 0);
+  if (u.uBildDa) gl.uniform1f(u.uBildDa, bilder.da ? 1 : 0);
+  if (u.uPalBild) gl.uniform1f(u.uPalBild, bilder.da && s.palette === "bild" ? 1 : 0);
   const pal = PALETTES[s.palette];
   gl.uniform3fv(u.uPa, pal.a);
   gl.uniform3fv(u.uPb, pal.b);

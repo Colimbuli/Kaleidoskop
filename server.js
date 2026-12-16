@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, ANREGUNGEN, sanitize, sanitizeRegler, systemPrompt, nutzerPrompt,
+  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, ANREGUNGEN, sanitize, sanitizeRegler, sanitizeBildprompt, systemPrompt, nutzerPrompt,
 } from "./public/params.js";
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -22,7 +22,7 @@ const client = new Anthropic();
 const schema = {
   type: "object",
   additionalProperties: false,
-  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl", "regler"],
+  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl", "regler", "bildprompt"],
   properties: {
     patternA: { type: "string", enum: PATTERNS },
     patternB: { type: "string", enum: PATTERNS },
@@ -32,6 +32,7 @@ const schema = {
     ),
     comment: { type: "string" },
     glsl: { type: "string" },
+    bildprompt: { type: "string" },
     regler: {
       type: "array",
       items: {
@@ -74,7 +75,7 @@ async function describe(anfrage) {
   }
   const comment = typeof parsed.comment === "string" ? parsed.comment.slice(0, 300) : "";
   const glsl = typeof parsed.glsl === "string" ? parsed.glsl.slice(0, GLSL_MAX_ZEICHEN + 500) : "";
-  return { state: sanitize(parsed, anfrage.state), comment, glsl, regler: sanitizeRegler(parsed.regler) || [], roh: block.text };
+  return { state: sanitize(parsed, anfrage.state), comment, glsl, regler: sanitizeRegler(parsed.regler) || [], bildprompt: sanitizeBildprompt(parsed.bildprompt), roh: block.text };
 }
 
 class UserError extends Error {}
@@ -121,6 +122,9 @@ async function handleDescribe(req, res) {
     reparatur,
     regler: sanitizeRegler(body.regler) || [],
     anregung: ANREGUNGEN.includes(body.anregung) ? body.anregung : "",
+    mitBild: body.mitBild === true,
+    bildDa: body.bildDa === true,
+    bildPrompt: sanitizeBildprompt(body.bildPrompt),
   };
 
   try {

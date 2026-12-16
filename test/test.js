@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import {
-  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN, BEISPIELE, ANREGUNGEN, sanitizeRegler, benutzteRegler,
+  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN, BEISPIELE, ANREGUNGEN, sanitizeRegler, benutzteRegler, sanitizeBildprompt, BILDPROMPT_MAX, randomState as zufall,
   sanitize, defaultState, randomState, parseKiAntwort, pruefeGlsl, systemPrompt, nutzerPrompt,
 } from "../public/params.js";
 import { bauen } from "../build.js";
@@ -171,6 +171,21 @@ test("sanitizeRegler klemmt, tauscht, rundet und begrenzt", () => {
   assert.deepEqual(benutzteRegler("a = regler1 + regler3 * regler1; regler12; xregler2"), [0, 2]);
 });
 
+test("Bild: Muster und Palette gültig, Zufall wählt sie nie, Bildprompt wird begrenzt", () => {
+  const st = sanitize({ patternA: "bild", palette: "bild" });
+  assert.equal(st.patternA, "bild");
+  assert.equal(st.palette, "bild");
+  for (let i = 0; i < 300; i++) {
+    const z = zufall();
+    assert.ok(z.patternA !== "bild" && z.patternB !== "bild" && z.palette !== "bild");
+  }
+  assert.equal(sanitizeBildprompt(42), "");
+  assert.equal(sanitizeBildprompt("  a\n  b  "), "a b");
+  assert.equal(sanitizeBildprompt("x".repeat(2000)).length, BILDPROMPT_MAX);
+  const r = pruefeGlsl("vec3 eigenesFarbe(vec2 p, float t) { return bild(p + 0.1 * vec2(fbm(p * 3.0))) * bildHell(p); }");
+  assert.equal(r.ok, true, r.fehler);
+});
+
 // ---------- Prompts ----------
 
 test("Prompts nennen alle Muster und Parameter", () => {
@@ -184,6 +199,8 @@ test("Prompts nennen alle Muster und Parameter", () => {
     for (const b of BEISPIELE) assert.ok(p.includes(b.code), `${kanal}: Beispiel ${b.titel}`);
   }
   assert.ok(systemPrompt("perchance").includes('"regler"'));
+  assert.ok(systemPrompt("perchance").includes('"bildprompt"'));
+  assert.ok(systemPrompt("claude").includes("bild()"));
   assert.ok(systemPrompt("perchance").includes("```glsl"));
 });
 
@@ -198,6 +215,9 @@ test("nutzerPrompt: eigener Code nur wenn aktiv oder bei Reparatur", () => {
   assert.ok(mitRegler.includes("Musterregler") && mitRegler.includes("Blätter"));
   assert.ok(nutzerPrompt({ state, text: "x", anregung: ANREGUNGEN[0] }).includes(ANREGUNGEN[0]));
   assert.ok(!nutzerPrompt({ state, text: "x", anregung: ANREGUNGEN[0], reparatur: { code: "k", fehler: "f" } }).includes(ANREGUNGEN[0]));
+  assert.ok(nutzerPrompt({ state, text: "x" }).includes("Aktuelles Bild: keins"));
+  assert.ok(nutzerPrompt({ state, text: "x", bildDa: true, bildPrompt: "coral reef" }).includes('"coral reef"'));
+  assert.ok(nutzerPrompt({ state, text: "x", mitBild: true }).includes("bildprompt"));
 });
 
 // ---------- Perchance-Bündel ----------
@@ -247,6 +267,14 @@ test("Ladeschale zeigt auf dieses Repository und perchance/app.html", () => {
   assert.ok(schale.includes("pfad: 'perchance/app.html'"));
   assert.ok(schale.includes("window.KALEIDOSKOP_LADER"), "app.js erkennt Perchance daran");
   assert.ok(lies("public/app.js").includes("window.KALEIDOSKOP_LADER"));
+});
+
+test("Ladeschale reicht ai() und image() durch, Listen-Vorlage bindet beide Plugins ein", () => {
+  const schale = readFileSync(new URL("../perchance/schale.html", import.meta.url), "utf8");
+  assert.match(schale, /var PLUGINS = \['ai', 'image'\];/);
+  const liste = readFileSync(new URL("../perchance/listen.txt", import.meta.url), "utf8");
+  assert.ok(liste.includes("ai = {import:ai-text-plugin}"));
+  assert.ok(liste.includes("image = {import:text-to-image-plugin}"));
 });
 
 test("Ladeschale: Skript ist gültiges JavaScript", () => {

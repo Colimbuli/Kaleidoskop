@@ -6,7 +6,7 @@ Seite des Perchance-Editors kopieren. In die rechte Seite (HTML-Bereich) kommt e
 perchance/schale.html.
 
 Die linke Seite ist Generator-Syntax: Eckige und geschweifte Klammern haben dort eine Bedeutung.
-Titel und Beschreibung kommen deshalb ohne aus. Die Plugin-Zeile ist die einzige Stelle mit
+Titel und Beschreibung kommen deshalb ohne aus. Die beiden Plugin-Zeilen sind die einzigen Stellen mit
 geschweiften Klammern, und die sind dort gewollt.
 
 Feldnamen von $meta einmal gegen perchance.org/metadata-example prüfen (wie bei PROXIMA).
@@ -16,8 +16,9 @@ ZUM EINFÜGEN
 ------------
 
 ai = {import:ai-text-plugin}
+image = {import:text-to-image-plugin}
 
 $meta
   title = Kaleidoskop — psychedelische Muster per Sprache
-  description = Beschreibe ein Muster in eigenen Worten und sieh zu, wie es entsteht. Fraktale, Tunnel, Spiralen und Plasma mit Reglern wie bei Winamp, auf Wunsch programmiert die KI ein ganz neues Muster. Deutsch, kostenlos, ohne Anmeldung.
+  description = Beschreibe ein Muster in eigenen Worten und sieh zu, wie es entsteht. Fraktale, Tunnel, Spiralen und Plasma mit Reglern wie bei Winamp, auf Wunsch programmiert die KI ein ganz neues Muster oder malt ein Bild, das sich als Kaleidoskop dreht. Deutsch, kostenlos, ohne Anmeldung.
   tags = visualizer, psychedelisch, kaleidoskop, fraktal, shader, webgl, ki, deutsch, generativ, kunst

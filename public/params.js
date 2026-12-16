@@ -2,7 +2,8 @@
 // Parameter, Paletten, Validierung, KI-Prompts, Antwort-Parser, GLSL-Prüfung.
 // Keine Abhängigkeiten, kein DOM. Wird für Perchance in perchance/app.html eingebaut.
 
-export const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes"];
+export const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild"];
+export const BILDPROMPT_MAX = 500;
 
 // Kosinus-Paletten nach Inigo Quilez: color(t) = a + b * cos(2π(c*t + d))
 export const PALETTES = {
@@ -14,6 +15,8 @@ export const PALETTES = {
   lila:      { a: [0.5, 0.3, 0.6], b: [0.5, 0.3, 0.4], c: [1.0, 1.0, 1.0], d: [0.80, 0.90, 0.30] },
   toxisch:   { a: [0.4, 0.6, 0.2], b: [0.4, 0.4, 0.3], c: [1.0, 2.0, 1.0], d: [0.30, 0.00, 0.60] },
   mono:      { a: [0.5, 0.5, 0.5], b: [0.5, 0.5, 0.5], c: [1.0, 1.0, 1.0], d: [0.00, 0.00, 0.00] },
+  // Farben aus dem aktuellen Bild (Verlauf als Textur); ohne Bild wie neon
+  bild:      { a: [0.5, 0.5, 0.5], b: [0.5, 0.5, 0.5], c: [1.0, 1.0, 1.0], d: [0.00, 0.33, 0.67] },
 };
 
 // Numerische Parameter: Bereich, Schritt, Default, Bedeutung (die Bedeutung geht auch an die KI).
@@ -59,10 +62,12 @@ export function sanitize(input, base = defaultState()) {
 
 export function randomState() {
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  // "bild" und die Bildpalette nur, wenn der Nutzer sie wählt: ohne Bild zeigen sie nur Ersatzrauschen
+  const muster = PATTERNS.filter((m) => m !== "bild");
   const s = {
-    patternA: pick(PATTERNS),
-    patternB: pick(PATTERNS),
-    palette: pick(Object.keys(PALETTES)),
+    patternA: pick(muster),
+    patternB: pick(muster),
+    palette: pick(Object.keys(PALETTES).filter((k) => k !== "bild")),
   };
   for (const [k, d] of Object.entries(SLIDERS)) {
     s[k] = d.min + Math.random() * (d.max - d.min);
@@ -94,8 +99,14 @@ export const GLSL_STANDARD = `vec2 eigenes(vec2 p, float t) {
 // Hashes nach Dave Hoskins ("Hash without Sine", MIT): ohne sin(), daher auch auf Handy-GPUs stabil.
 export const GLSL_BAUSTEINE = `const float PI = 3.14159265;
 uniform float regler1, regler2, regler3, regler4;
+uniform sampler2D uBild0, uBild1, uPalTex;
+uniform float uBildMix, uBildDa, uPalBild;
 
-vec3 palette(float x) { return uPa + uPb * cos(TAU * (uPc * (x + uHue + uClock * uColorSpeed * 0.1) + uPd)); }
+vec3 palette(float x) {
+  x += uHue + uClock * uColorSpeed * 0.1;
+  if (uPalBild > 0.5) return texture(uPalTex, vec2(fract(x), 0.5)).rgb;
+  return uPa + uPb * cos(TAU * (uPc * x + uPd));
+}
 vec3 hsv2rgb(vec3 c) {
   vec3 k = clamp(abs(mod(c.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
   return c.z * mix(vec3(1.0), k, c.y);
@@ -155,6 +166,14 @@ float sdStar(vec2 p, float r, float n, float tiefe) {
 }
 float band(float d, float breite) { return 1.0 - smoothstep(0.0, breite, abs(d)); }
 float glow(float d, float staerke) { return staerke / (abs(d) + staerke); }
+// Aktuelles Bild: p etwa -1..1 deckt das Bild ab, außerhalb gespiegelt. Ohne Bild weiches Farbrauschen.
+vec3 bild(vec2 p) {
+  vec2 uv = p * 0.5 + 0.5;
+  if (uBildDa < 0.5) return palette(fbm(p * 1.5, 4) * 1.5) * 0.8;
+  vec3 a = texture(uBild0, uv).rgb;
+  return uBildMix > 0.001 ? mix(a, texture(uBild1, uv).rgb, uBildMix) : a;
+}
+float bildHell(vec2 p) { return dot(bild(p), vec3(0.299, 0.587, 0.114)); }
 `;
 
 // Beispiele für den Prompt. Jedes ist getestet (Prüfung + WebGL-Kompilat) und nutzt eine andere Technik.
@@ -244,6 +263,8 @@ float sdSegment(vec2 p, vec2 a, vec2 b)
 float sdStar(vec2 p, float r, float zacken, float tiefe)   tiefe 0..1
 float band(float d, float breite)     scharfe Linie entlang d = 0 (1 auf der Linie, 0 daneben)
 float glow(float d, float staerke)    weiches Leuchten um d = 0, staerke 0.002..0.05
+vec3 bild(vec2 p)                     Farbe des aktuellen Bildes; p -1..1 deckt das Bild ab, außerhalb gespiegelt. Ohne Bild weiches Farbrauschen.
+float bildHell(vec2 p)                Helligkeit des Bildes 0..1, z. B. als Maske oder zum Verbiegen: bild(p + 0.1 * vec2(fbm(p * 3.0 + t * 0.2)))
 mat2 rot(float winkel), vec2 fold(vec2 p, float n), Konstanten PI und TAU, float uDetail (Detailgrad 1..12)
 Ring: abs(sdCircle(p, r)) - dicke. Umriss statt Fläche: band(d, 0.02) statt d < 0.0.`;
 
@@ -305,6 +326,10 @@ export function sanitizeRegler(liste) {
   return aus;
 }
 
+export function sanitizeBildprompt(v) {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, BILDPROMPT_MAX) : "";
+}
+
 // Welche regler1..4 der Code benutzt (Indizes 0..3).
 export function benutzteRegler(code) {
   const s = new Set();
@@ -324,8 +349,14 @@ Eingebaute Muster (patternA und patternB, überblendet mit "mix"):
 - julia: Julia-Menge, filigrane Fraktalränder
 - wellen: Interferenzringe, Wasser, Schwingungen
 - eigenes: dein eigenes GLSL-Muster (siehe unten)
+- bild: das aktuelle Bild als Kaleidoskop, langsam treibend (nur wenn ein Bild da ist oder du einen bildprompt lieferst)
 
-Paletten: ${Object.keys(PALETTES).join(", ")}
+Paletten: ${Object.keys(PALETTES).join(", ")} ("bild" = Farben aus dem aktuellen Bild)
+
+BILD: Ein Bildgenerator kann ein Standbild malen, das als Material dient (Muster "bild", Palette "bild", Baustein bild() im eigenen Muster). Die Bewegung kommt immer aus dem Shader.
+- "bildprompt": englischer Prompt für den Bildgenerator, sonst "". Nur liefern, wenn der Nutzer ein Bild oder Motiv will oder es ausdrücklich verlangt wird.
+- Gute Bildprompts für Kaleidoskope: flächig, detailreich, kräftige Farben, kein Text, keine einzelne Figur vor leerem Hintergrund. Zum Beispiel: "intricate stained glass mandala, vivid colors, seamless texture, highly detailed, no text".
+- Mit neuem Bild meist patternA "bild" oder ein eigenes Muster, das bild() benutzt; palette "bild" passt oft gut.
 
 Numerische Parameter (Bereich, Bedeutung):
 ${Object.entries(SLIDERS).map(([k, d]) => `- ${k}: ${d.min} bis ${d.max}${d.step === 1 ? " (Ganzzahl)" : ""}, ${d.desc}`).join("\n")}
@@ -339,7 +370,7 @@ Regeln:
 ${GLSL_VERTRAG}`;
 }
 
-const FELDER = ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment"];
+const FELDER = ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "bildprompt"];
 const ZAUN = "```";
 
 // kanal: "claude" (Structured Output, glsl als JSON-Feld) oder "perchance" (Freitext mit Codeblöcken)
@@ -347,7 +378,7 @@ export function systemPrompt(kanal) {
   if (kanal === "claude") {
     return grundPrompt() + `
 
-Antworte nur mit dem JSON-Objekt. Das Feld "glsl" enthält den kompletten Code des eigenen Musters oder "" ohne neuen Code. Das Feld "regler" enthält die Musterregler.`;
+Antworte nur mit dem JSON-Objekt. Das Feld "glsl" enthält den kompletten Code des eigenen Musters oder "" ohne neuen Code. Das Feld "regler" enthält die Musterregler, "bildprompt" den Bildprompt oder "".`;
   }
   return grundPrompt() + `
 
@@ -361,8 +392,9 @@ ${ZAUN}
 Den glsl-Block nur schreiben, wenn du ein neues Muster programmierst. Alle JSON-Felder immer angeben, Zahlen als Zahlen.`;
 }
 
-export function nutzerPrompt({ state, text, neuesMuster = false, eigenerCode = "", reparatur = null, regler = null, anregung = "" }) {
+export function nutzerPrompt({ state, text, neuesMuster = false, eigenerCode = "", reparatur = null, regler = null, anregung = "", bildDa = false, bildPrompt = "", mitBild = false }) {
   const teile = [`Aktueller Zustand:\n${JSON.stringify(state)}`];
+  teile.push(bildDa ? `Aktuelles Bild: ${bildPrompt ? `"${String(bildPrompt).slice(0, BILDPROMPT_MAX)}"` : "vorhanden (vom Nutzer)"}` : "Aktuelles Bild: keins");
   const eigenesAktiv = state && (state.patternA === "eigenes" || state.patternB === "eigenes");
   if (eigenerCode && (eigenesAktiv || reparatur)) {
     teile.push(`Aktueller Code des eigenen Musters:\n${eigenerCode}`);
@@ -380,6 +412,9 @@ export function nutzerPrompt({ state, text, neuesMuster = false, eigenerCode = "
   }
   if (neuesMuster && !reparatur) {
     teile.push(`Programmiere unbedingt ein neues eigenes Muster passend zur Beschreibung und setze patternA auf "eigenes".`);
+  }
+  if (mitBild && !reparatur) {
+    teile.push(`Liefere unbedingt einen neuen "bildprompt" passend zur Beschreibung und nutze das Bild (Muster "bild" oder bild() im eigenen Muster).`);
   }
   return teile.join("\n\n");
 }

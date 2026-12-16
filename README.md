@@ -16,7 +16,7 @@ Die Ladeschale holt `perchance/app.html` bei jedem Seitenaufruf aus `main`. **Ei
 Einmalig einrichten:
 
 1. **Rechte Seite (HTML-Bereich)**: Den kompletten Inhalt von [`perchance/schale.html`](perchance/schale.html) einfügen.
-2. **Linke Seite (Listen-Bereich)**: Den Block unter „ZUM EINFÜGEN“ aus [`perchance/listen.txt`](perchance/listen.txt) einfügen. Entscheidend ist die Zeile `ai = {import:ai-text-plugin}`.
+2. **Linke Seite (Listen-Bereich)**: Den Block unter „ZUM EINFÜGEN“ aus [`perchance/listen.txt`](perchance/listen.txt) einfügen. Entscheidend sind die Zeilen `ai = {import:ai-text-plugin}` und `image = {import:text-to-image-plugin}` (Bilder).
 
 Hilfen in der Browserkonsole (übernommen aus PROXIMA):
 
@@ -47,6 +47,17 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 - **Knöpfe statt Tastatur** (fürs Handy): Zufall, Reset, Vollbild. Am Rechner gehen zusätzlich `H` (Panel), `F` (Vollbild) und `R` (Zufall).
 - **Vollbild auf dem iPhone**: Safari erlaubt kein Vollbild für Webseiten. Ersatz: Teilen → „Zum Home-Bildschirm“.
 - **„Rohantwort der KI anzeigen“**: zeigt die letzten 6 Antworten der KI unverändert, auch die Reparaturrunden, mit Kopieren-Knopf. Damit lassen sich Prompt und Parser am echten Verhalten des Gratis-Modells nachschärfen. Die Einstellung bleibt gespeichert.
+
+## Bilder
+
+Ein Bildgenerator malt Standbilder, die als **Material** dienen. Die Bewegung kommt immer aus dem Shader.
+
+- **Quellen**: Perchance-Bild-Plugin (nur auf Perchance, ohne Schlüssel), Pollinations (frei, ohne Schlüssel) oder ein eigenes Foto. Bilder werden quadratisch auf 768 px zugeschnitten.
+- **„KI malt ein Bild dazu“**: Die Text-KI schreibt zur Beschreibung einen englischen Bildprompt, danach wird das Bild gezeichnet (Perchance meist 5–20 s). Ohne Haken liefert sie nur dann einen, wenn die Beschreibung ein Bild oder Motiv verlangt.
+- **Verwendung**: Muster **„bild“** treibt das Bild langsam durch das Kaleidoskop. Palette **„bild“** nimmt seine Hauptfarben (k-means, nach Farbton geordnet). Eigene Muster greifen mit `bild(p)` und `bildHell(p)` darauf zu, z. B. zum Verbiegen oder als Maske.
+- **Mehrere Bilder**: Bis zu 6 Bilder bleiben im Browser gespeichert (als JPEG im localStorage, je ca. 100–200 KB). Antippen wechselt mit Überblendung, „Wechsel“ blendet automatisch alle 20 s bis 3 min weiter.
+- Die Farbverschiebung dreht auch den Farbton des Bildes, das Farbtempo wirkt nicht darauf.
+- **Pollinations** muss Bilder für den Browser freigeben (CORS). Ist das nicht der Fall, steht das in der Meldung; dann Perchance-Plugin oder Foto nutzen.
 
 ## Eigenes KI-Modell
 
@@ -90,7 +101,7 @@ GLSL läuft nur auf der GPU, ohne Zugriff auf Seite, Netz oder Daten. Das verble
 | `server.js` | Lokal: liefert `public/` aus. `POST /api/describe` ruft Claude mit Structured Output auf. |
 | `build.js` | Baut `perchance/app.html` aus `public/` (`npm run build`, `--check` für CI) |
 | `perchance/schale.html` | Ladeschale für den HTML-Bereich (aus PROXIMA übernommen) |
-| `perchance/listen.txt` | Plugin-Zeile und Metadaten für den Listen-Bereich |
+| `perchance/listen.txt` | Plugin-Zeilen und Metadaten für den Listen-Bereich |
 | `test/test.js` | `npm test`: Logik, GLSL-Prüfung, Bündel aktuell, Perchance-Regeln der Schale |
 
 **Neuer Parameter**: Eintrag in `SLIDERS` (`params.js`), dann den Uniform in `app.js` setzen und im Shader verwenden. Prompt und Schema übernehmen ihn automatisch. Danach `npm run build`.

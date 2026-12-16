@@ -65,6 +65,11 @@
   .check { display: flex; gap: 6px; align-items: center; margin-top: 6px; color: var(--dim); font-size: 12px; cursor: pointer; }
   details { margin-top: 14px; }
   summary { cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
+  #bildListe { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  #bildListe .bild { position: relative; width: 64px; height: 64px; border-radius: 6px; overflow: hidden; border: 2px solid transparent; cursor: pointer; padding: 0; background: none; }
+  #bildListe .bild.akt { border-color: var(--acc); }
+  #bildListe .bild img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #bildListe .weg { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 13px; border-radius: 0 0 0 6px; background: #000a; }
   #glsl { height: 180px; margin-top: 6px; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
   #glslFehler { color: #ff7a7a; font-size: 11px; white-space: pre-wrap; margin: 6px 0 0; font-family: ui-monospace, Menlo, Consolas, monospace; }
   #glslFehler:empty { display: none; }
@@ -83,6 +88,7 @@
   <h2>Beschreibung</h2>
   <textarea id="prompt" placeholder="z. B. langsamer Sog in ein violettes Loch mit pulsierenden Kanten"></textarea>
   <label class="check"><input type="checkbox" id="neuesMuster"> KI programmiert ein neues Muster</label>
+  <label class="check"><input type="checkbox" id="mitBild"> KI malt ein Bild dazu</label>
   <div class="row">
     <button id="describe">Erzeugen</button>
   </div>
@@ -119,6 +125,25 @@
       <div id="kiTestErgebnis"></div>
       <div class="hint">Keys bleiben nur in diesem Browser (localStorage) und gehen direkt an den Anbieter. Am besten eigene Keys mit Ausgabenlimit verwenden.</div>
     </div>
+  </details>
+
+  <details id="bildBox">
+    <summary>Bilder: <span id="bildAnzeige">keins</span></summary>
+    <div class="sel"><label for="bildQuelle">Bildquelle</label><select id="bildQuelle"></select></div>
+    <div class="feld"><label for="bildPrompt">Bildprompt (englisch)</label>
+      <textarea id="bildPrompt" spellcheck="false" placeholder="intricate stained glass mandala, vivid colors, seamless texture, no text"></textarea></div>
+    <div class="row">
+      <button id="bildZeichnen">Bild zeichnen</button>
+      <button id="bildHochladen">Foto hochladen</button>
+    </div>
+    <input id="bildDatei" type="file" accept="image/*" hidden>
+    <div id="bildStatus" class="hint"></div>
+    <div id="bildListe"></div>
+    <div class="sel"><label for="bildWechsel">Wechsel</label>
+      <select id="bildWechsel">
+        <option value="0">aus</option><option value="20">alle 20 s</option><option value="60">jede Minute</option><option value="180">alle 3 min</option>
+      </select></div>
+    <div class="hint">Bilder sind Material: Muster „bild“ zeigt sie als Kaleidoskop, Palette „bild“ nimmt ihre Farben, eigene Muster greifen mit bild() darauf zu. Gespeichert werden höchstens 6 Bilder in diesem Browser.</div>
   </details>
 
   <h2>Muster</h2>
