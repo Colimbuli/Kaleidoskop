@@ -41,7 +41,8 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 - **Beschreibung**: Freitext eingeben, dann „Erzeugen“ oder Strg+Enter. Relative Wünsche wie „schneller“, „mehr Rot“ oder „ruhiger“ verändern den aktuellen Zustand.
 - **Neue Szene = neues Muster**: Bei einer neuen Szenenbeschreibung schreibt die KI eigenen Shader-Code; bei Anpassungen („schneller“, „mehr Blätter“) ändert sie nur Werte. Der Haken **„KI programmiert ein neues Muster“** erzwingt neuen Code.
 - **Musterregler**: Zu jedem eigenen Muster legt die KI bis zu 4 eigene Regler an (z. B. „Zacken“, „Zellgröße“). Sie erscheinen unter „Musterregler“, solange das eigene Muster gewählt ist, und werden mit dem Muster gespeichert. Folgewünsche verstellt die KI über diese Regler, ohne neuen Code.
-- **Muster A/B + Überblendung**: fraktal, tunnel, plasma, spirale, julia, wellen und **eigenes**.
+- **Muster A/B + Überblendung**: fraktal, tunnel, plasma, spirale, julia, wellen, **linien**, **bild** und **eigenes**.
+- **Linienspiel („linien“)**: zwei Vierecke aus leuchtenden Linien prallen über den Schirm und ziehen versetzte Kopien als Spur nach, wie ein klassischer Bildschirmschoner. Detailgrad = Spurlänge. Klassisch mit Symmetrie 1, Verzerrung und Drall 0, wenig Nachleuchten; mit höherer Symmetrie wird ein Kaleidoskop daraus.
 - **Eigener Shader-Code** (aufklappbar): Hier steht der aktuelle Code. Du kannst ihn bearbeiten und mit „Kompilieren“ übernehmen; „Standard“ setzt ihn zurück. Der letzte funktionierende Code bleibt im Browser gespeichert.
 - **Panel**: ◀ oben im Panel schiebt es nach links weg, ▶ am linken Rand holt es zurück.
 - **Knöpfe statt Tastatur** (fürs Handy): Zufall, Reset, Vollbild. Am Rechner gehen zusätzlich `H` (Panel), `F` (Vollbild) und `R` (Zufall).

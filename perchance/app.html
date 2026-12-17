@@ -186,7 +186,7 @@
 // Parameter, Paletten, Validierung, KI-Prompts, Antwort-Parser, GLSL-Prüfung.
 // Keine Abhängigkeiten, kein DOM. Wird für Perchance in perchance/app.html eingebaut.
 
-const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild"];
+const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild", "linien"];
 const BILDPROMPT_MAX = 500;
 
 // Laser-Ebene: liegt über jedem Muster (Bildschirmkoordinaten, nicht gespiegelt)
@@ -552,6 +552,7 @@ Eingebaute Muster (patternA und patternB, überblendet mit "mix"):
 - julia: Julia-Menge, filigrane Fraktalränder
 - wellen: Interferenzringe, Wasser, Schwingungen
 - eigenes: dein eigenes GLSL-Muster (siehe unten)
+- linien: Linienspiel wie ein klassischer Bildschirmschoner: zwei Vierecke aus leuchtenden Linien prallen über den Schirm und ziehen versetzte Kopien als Spur hinter sich her (detail = Spurlänge). Klassisch mit symmetry 1, warp 0, twist 0, feedback unter 0.4; mit höherer symmetry wird ein Kaleidoskop daraus
 - bild: das aktuelle Bild als Kaleidoskop, langsam treibend (nur wenn ein Bild da ist oder du einen bildprompt lieferst)
 
 Paletten: ${Object.keys(PALETTES).join(", ")} ("bild" = Farben aus dem aktuellen Bild)
@@ -823,9 +824,33 @@ ${GLSL_BAUSTEINE}
 
 // Hier werden zwischen Kopf und Rumpf eigenes() bzw. eigenesFarbe() und der Kleber eigenesRGB() eingesetzt.
 const FRAG_RUMPF = `
+// Linienspiel: Eckpunkte aller Figuren und Spurkopien, pro Bild in JavaScript berechnet
+// Index: figur * 64 + kopie * 4 + ecke
+uniform vec2 uLinien[128];
+uniform vec4 uLinienRahmen[32];   // je Kopie: min.xy, max.xy, Index figur * 16 + kopie
+
 // eingebaute Muster, liefert (Farbindex, Helligkeit)
 vec2 pattern(int id, vec2 p, float t) {
   int N = int(uDetail);
+  if (id == 8) { // linien: zwei Vierecke mit Spur aus versetzten Kopien
+    int E = 4 + N;
+    float hell = 0.0, idx = 0.0;
+    for (int f = 0; f < 2; f++) {
+      for (int j = 0; j < 16; j++) {
+        if (j >= E) break;
+        float verblassen = pow(1.0 - float(j) / float(E), 1.5);
+        int basis = f * 64 + j * 4;
+        vec4 r = uLinienRahmen[f * 16 + j];
+        if (any(lessThan(p, r.xy - 0.03)) || any(greaterThan(p, r.zw + 0.03))) continue;
+        for (int k = 0; k < 4; k++) {
+          float d = sdSegment(p, uLinien[basis + k], uLinien[basis + (k + 1) % 4]);
+          float l = (smoothstep(0.007, 0.0, d) + 0.3 * glow(d, 0.004)) * verblassen;
+          if (l > hell) { hell = l; idx = float(f) * 0.5 + float(j) * 0.015 + t * 0.03; }
+        }
+      }
+    }
+    return vec2(idx, clamp(hell, 0.0, 1.0));
+  }
   if (id == 0) { // fraktal
     vec2 q = p; float acc = 0.0; float m = 1e3;
     for (int i = 0; i < 12; i++) {
@@ -981,7 +1006,8 @@ void main() {
   p = fold(p, uSym);
 
   vec3 col;
-  if (uPatA < 6 && uPatB < 6) {
+  bool spezialA = uPatA == 6 || uPatA == 7, spezialB = uPatB == 6 || uPatB == 7;
+  if (!spezialA && !spezialB) {
     // zwei eingebaute Muster: im Farbindex überblenden (läuft durch die Palette)
     vec2 v = uMix < 0.001 ? pattern(uPatA, p, t) : uMix > 0.999 ? pattern(uPatB, p, t) : mix(pattern(uPatA, p, t), pattern(uPatB, p, t), uMix);
     col = palette(v.x) * v.y;
@@ -2402,6 +2428,36 @@ function step(now) {
   requestAnimationFrame(step);
 }
 
+// Linienspiel: Ecken prallen linear zwischen den Bildrändern hin und her (Dreieckswelle).
+// Feste Startwerte und Tempi je Ecke, damit sich das Muster nach jedem Laden gleich verhält.
+const LINIEN_ECKEN = Array.from({ length: 8 }, (_, i) => {
+  const r = (n) => { const x = Math.sin(i * 12.9898 + n * 78.233) * 43758.5453; return x - Math.floor(x); };
+  return { sx: r(1), sy: r(2), vx: 0.07 + 0.1 * r(3), vy: 0.07 + 0.1 * r(4) };
+});
+const linienPunkte = new Float32Array(256);
+const linienRahmen = new Float32Array(128);
+const zickzack = (x) => Math.abs((x - Math.floor(x)) * 2 - 1) * 2 - 1;
+function berechneLinien(t, zoom, kopien) {
+  const m = Math.min(canvas.width, canvas.height);
+  const bx = 0.5 * canvas.width / m * zoom * 0.92;
+  const by = 0.5 * canvas.height / m * zoom * 0.92;
+  for (let f = 0; f < 2; f++) {
+    for (let j = 0; j < kopien; j++) {
+      const tj = t - j * 0.12;
+      for (let k = 0; k < 4; k++) {
+        const e = LINIEN_ECKEN[f * 4 + k];
+        const i = (f * 64 + j * 4 + k) * 2;
+        linienPunkte[i] = bx * zickzack(e.vx * tj + e.sx);
+        linienPunkte[i + 1] = by * zickzack(e.vy * tj + e.sy);
+      }
+      const b = (f * 64 + j * 4) * 2;
+      const xs = [linienPunkte[b], linienPunkte[b + 2], linienPunkte[b + 4], linienPunkte[b + 6]];
+      const ys = [linienPunkte[b + 1], linienPunkte[b + 3], linienPunkte[b + 5], linienPunkte[b + 7]];
+      linienRahmen.set([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], (f * 16 + j) * 4);
+    }
+  }
+}
+
 function render(clock) {
   const s = shown;
   const src = targets[frame % 2];
@@ -2445,6 +2501,12 @@ function render(clock) {
   if (u.uBildMix) gl.uniform1f(u.uBildMix, bilder.blendet ? bilder.mix : 0);
   if (u.uBildDa) gl.uniform1f(u.uBildDa, bilder.da ? 1 : 0);
   if (u.uPalBild) gl.uniform1f(u.uPalBild, bilder.da && s.palette === "bild" ? 1 : 0);
+  const linienSichtbar = (s.patternA === "linien" && s.mix < 0.999) || (s.patternB === "linien" && s.mix > 0.001);
+  if (linienSichtbar && u["uLinien[0]"]) {
+    berechneLinien(time, s.zoom, 4 + Math.round(s.detail));
+    gl.uniform2fv(u["uLinien[0]"], linienPunkte);
+    gl.uniform4fv(u["uLinienRahmen[0]"], linienRahmen);
+  }
   gl.uniform1f(u.uLaser, s.laser);
   if (s.laser > 0.001) {
     gl.uniform1f(u.uLaserN, Math.round(s.laserAnzahl));

@@ -2,7 +2,7 @@
 // Parameter, Paletten, Validierung, KI-Prompts, Antwort-Parser, GLSL-Prüfung.
 // Keine Abhängigkeiten, kein DOM. Wird für Perchance in perchance/app.html eingebaut.
 
-export const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild"];
+export const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild", "linien"];
 export const BILDPROMPT_MAX = 500;
 
 // Laser-Ebene: liegt über jedem Muster (Bildschirmkoordinaten, nicht gespiegelt)
@@ -368,6 +368,7 @@ Eingebaute Muster (patternA und patternB, überblendet mit "mix"):
 - julia: Julia-Menge, filigrane Fraktalränder
 - wellen: Interferenzringe, Wasser, Schwingungen
 - eigenes: dein eigenes GLSL-Muster (siehe unten)
+- linien: Linienspiel wie ein klassischer Bildschirmschoner: zwei Vierecke aus leuchtenden Linien prallen über den Schirm und ziehen versetzte Kopien als Spur hinter sich her (detail = Spurlänge). Klassisch mit symmetry 1, warp 0, twist 0, feedback unter 0.4; mit höherer symmetry wird ein Kaleidoskop daraus
 - bild: das aktuelle Bild als Kaleidoskop, langsam treibend (nur wenn ein Bild da ist oder du einen bildprompt lieferst)
 
 Paletten: ${Object.keys(PALETTES).join(", ")} ("bild" = Farben aus dem aktuellen Bild)
