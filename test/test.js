@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import {
-  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN, BEISPIELE, ANREGUNGEN, sanitizeRegler, benutzteRegler, sanitizeBildprompt, BILDPROMPT_MAX, randomState as zufall,
+  PATTERNS, SLIDERS, GLSL_STANDARD, GLSL_MAX_ZEICHEN, BEISPIELE, ANREGUNGEN, sanitizeRegler, benutzteRegler, sanitizeBildprompt, BILDPROMPT_MAX, randomState as zufall, LASER_MODI, LASER_FARBEN,
   sanitize, defaultState, randomState, parseKiAntwort, pruefeGlsl, systemPrompt, nutzerPrompt,
 } from "../public/params.js";
 import { bauen } from "../build.js";
@@ -184,6 +184,28 @@ test("Bild: Muster und Palette gültig, Zufall wählt sie nie, Bildprompt wird b
   assert.equal(sanitizeBildprompt("x".repeat(2000)).length, BILDPROMPT_MAX);
   const r = pruefeGlsl("vec3 eigenesFarbe(vec2 p, float t) { return bild(p + 0.1 * vec2(fbm(p * 3.0))) * bildHell(p); }");
   assert.equal(r.ok, true, r.fehler);
+});
+
+test("Laser: Standard aus, Modus und Farbe werden geprüft, Prompt nennt alles", () => {
+  const d = defaultState();
+  assert.equal(d.laser, 0);
+  assert.equal(d.laserModus, "faecher");
+  const st = sanitize({ laser: 9, laserAnzahl: 7.6, laserModus: "kranz", laserFarbe: "rot" });
+  assert.equal(st.laser, 1.5);
+  assert.equal(st.laserAnzahl, 8);
+  assert.equal(st.laserModus, "kranz");
+  assert.equal(st.laserFarbe, "rot");
+  const falsch = sanitize({ laserModus: "disco", laserFarbe: "lila" });
+  assert.equal(falsch.laserModus, "faecher");
+  assert.equal(falsch.laserFarbe, "gruen");
+  for (let i = 0; i < 50; i++) {
+    const z = zufall();
+    assert.ok(Object.hasOwn(LASER_MODI, z.laserModus) && LASER_FARBEN.includes(z.laserFarbe));
+  }
+  for (const kanal of ["claude", "perchance"]) {
+    const p = systemPrompt(kanal);
+    for (const k of [...Object.keys(LASER_MODI), ...LASER_FARBEN, "laserModus", "laserFarbe"]) assert.ok(p.includes(k), `${kanal}: ${k}`);
+  }
 });
 
 // ---------- Prompts ----------

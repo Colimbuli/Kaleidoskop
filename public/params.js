@@ -5,6 +5,14 @@
 export const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild"];
 export const BILDPROMPT_MAX = 500;
 
+// Laser-Ebene: liegt über jedem Muster (Bildschirmkoordinaten, nicht gespiegelt)
+export const LASER_MODI = {
+  faecher: "Lasershow: Strahlenfächer von unten, schwenkend und sich kreuzend",
+  scanner: "wandernde, sich kreuzende Lichtlinien quer über das Bild",
+  kranz: "Strahlenkranz: Strahlen schießen aus der Mitte nach außen",
+};
+export const LASER_FARBEN = ["gruen", "rot", "blau", "weiss", "regenbogen", "palette"];
+
 // Kosinus-Paletten nach Inigo Quilez: color(t) = a + b * cos(2π(c*t + d))
 export const PALETTES = {
   neon:      { a: [0.5, 0.5, 0.5], b: [0.5, 0.5, 0.5], c: [1.0, 1.0, 1.0], d: [0.00, 0.33, 0.67] },
@@ -34,10 +42,16 @@ export const SLIDERS = {
   contrast:   { label: "Kontrast",        min: 0.5,  max: 2.5,  step: 0.01, def: 1.2,  desc: "Härte der Übergänge" },
   pulse:      { label: "Pulsieren",       min: 0,    max: 1,    step: 0.01, def: 0.2,  desc: "Rhythmisches Helligkeitspulsieren" },
   feedback:   { label: "Nachleuchten",    min: 0,    max: 0.97, step: 0.01, def: 0.6,  desc: "Spuren vorheriger Frames, Sog nach innen" },
+  laser:       { label: "Laser",          min: 0,    max: 1.5,  step: 0.01, def: 0,    desc: "Helligkeit der Laser-Ebene, 0 = aus", gruppe: "laser" },
+  laserAnzahl: { label: "Strahlen",       min: 1,    max: 24,   step: 1,    def: 8,    desc: "Anzahl der Laserstrahlen (Ganzzahl)", gruppe: "laser" },
+  laserBreite: { label: "Strahlbreite",   min: 0,    max: 1,    step: 0.01, def: 0.3,  desc: "0 = haarfein, 1 = breit", gruppe: "laser" },
+  laserTempo:  { label: "Schwenktempo",   min: 0,    max: 3,    step: 0.01, def: 0.6,  desc: "Wie schnell die Strahlen schwenken und wandern", gruppe: "laser" },
+  laserDunst:  { label: "Dunst",          min: 0,    max: 1,    step: 0.01, def: 0.5,  desc: "Nebel, durch den die Strahlen sichtbar werden; 0 = klare Linien", gruppe: "laser" },
+  laserDunkel: { label: "Abdunkeln",      min: 0,    max: 1,    step: 0.01, def: 0.5,  desc: "Dunkelt das Muster unter den Lasern ab, damit die Strahlen leuchten; 1 = schwarzer Hintergrund", gruppe: "laser" },
 };
 
 export function defaultState() {
-  const s = { patternA: "fraktal", patternB: "tunnel", palette: "neon" };
+  const s = { patternA: "fraktal", patternB: "tunnel", palette: "neon", laserModus: "faecher", laserFarbe: "gruen" };
   for (const [k, d] of Object.entries(SLIDERS)) s[k] = d.def;
   return s;
 }
@@ -57,6 +71,8 @@ export function sanitize(input, base = defaultState()) {
   if (PATTERNS.includes(input.patternA)) out.patternA = input.patternA;
   if (PATTERNS.includes(input.patternB)) out.patternB = input.patternB;
   if (Object.hasOwn(PALETTES, input.palette)) out.palette = input.palette;
+  if (Object.hasOwn(LASER_MODI, input.laserModus)) out.laserModus = input.laserModus;
+  if (LASER_FARBEN.includes(input.laserFarbe)) out.laserFarbe = input.laserFarbe;
   return out;
 }
 
@@ -68,11 +84,14 @@ export function randomState() {
     patternA: pick(muster),
     patternB: pick(muster),
     palette: pick(Object.keys(PALETTES).filter((k) => k !== "bild")),
+    laserModus: pick(Object.keys(LASER_MODI)),
+    laserFarbe: pick(LASER_FARBEN),
   };
   for (const [k, d] of Object.entries(SLIDERS)) {
     s[k] = d.min + Math.random() * (d.max - d.min);
   }
   s.speed = Math.min(s.speed, 1.5);
+  if (Math.random() < 0.7) s.laser = 0;     // Laser nur manchmal
   s.feedback = Math.min(s.feedback, 0.85);
   return sanitize(s);
 }
@@ -358,6 +377,12 @@ BILD: Ein Bildgenerator kann ein Standbild malen, das als Material dient (Muster
 - Gute Bildprompts für Kaleidoskope: flächig, detailreich, kräftige Farben, kein Text, keine einzelne Figur vor leerem Hintergrund. Zum Beispiel: "intricate stained glass mandala, vivid colors, seamless texture, highly detailed, no text".
 - Mit neuem Bild meist patternA "bild" oder ein eigenes Muster, das bild() benutzt; palette "bild" passt oft gut.
 
+LASER-EBENE (liegt über jedem Muster, auch über Bildern):
+- laser: Helligkeit, 0 = aus. Nur einschalten, wenn Laser, Strahlen, Lasershow, Scheinwerfer o. ä. gewünscht sind; sonst den aktuellen Wert beibehalten.
+- laserModus: ${Object.entries(LASER_MODI).map(([k, d]) => `${k} (${d})`).join(", ")}
+- laserFarbe: ${LASER_FARBEN.join(", ")} ("palette" = Farben der aktuellen Palette)
+- laserAnzahl, laserBreite, laserTempo, laserDunst, laserDunkel: siehe unten. Laser wirken auf dunklem Grund am stärksten (laserDunkel hoch oder dunkle Palette). Mit Nachleuchten (feedback) ziehen die Strahlen Spuren.
+
 Numerische Parameter (Bereich, Bedeutung):
 ${Object.entries(SLIDERS).map(([k, d]) => `- ${k}: ${d.min} bis ${d.max}${d.step === 1 ? " (Ganzzahl)" : ""}, ${d.desc}`).join("\n")}
 
@@ -370,7 +395,7 @@ Regeln:
 ${GLSL_VERTRAG}`;
 }
 
-const FELDER = ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "bildprompt"];
+const FELDER = ["patternA", "patternB", "palette", "laserModus", "laserFarbe", ...Object.keys(SLIDERS), "comment", "bildprompt"];
 const ZAUN = "```";
 
 // kanal: "claude" (Structured Output, glsl als JSON-Feld) oder "perchance" (Freitext mit Codeblöcken)

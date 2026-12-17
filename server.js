@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  PATTERNS, PALETTES, SLIDERS, GLSL_MAX_ZEICHEN, ANREGUNGEN, sanitize, sanitizeRegler, sanitizeBildprompt, systemPrompt, nutzerPrompt,
+  PATTERNS, PALETTES, SLIDERS, LASER_MODI, LASER_FARBEN, GLSL_MAX_ZEICHEN, ANREGUNGEN, sanitize, sanitizeRegler, sanitizeBildprompt, systemPrompt, nutzerPrompt,
 } from "./public/params.js";
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -22,11 +22,13 @@ const client = new Anthropic();
 const schema = {
   type: "object",
   additionalProperties: false,
-  required: ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "glsl", "regler", "bildprompt"],
+  required: ["patternA", "patternB", "palette", "laserModus", "laserFarbe", ...Object.keys(SLIDERS), "comment", "glsl", "regler", "bildprompt"],
   properties: {
     patternA: { type: "string", enum: PATTERNS },
     patternB: { type: "string", enum: PATTERNS },
     palette: { type: "string", enum: Object.keys(PALETTES) },
+    laserModus: { type: "string", enum: Object.keys(LASER_MODI) },
+    laserFarbe: { type: "string", enum: LASER_FARBEN },
     ...Object.fromEntries(
       Object.entries(SLIDERS).map(([k, d]) => [k, { type: d.step === 1 ? "integer" : "number" }]),
     ),

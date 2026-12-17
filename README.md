@@ -48,6 +48,15 @@ Optional: `PORT=3000`, `KALEIDOSKOP_MODEL=claude-sonnet-5-5` (Standard: `claude-
 - **Vollbild auf dem iPhone**: Safari erlaubt kein Vollbild für Webseiten. Ersatz: Teilen → „Zum Home-Bildschirm“.
 - **„Rohantwort der KI anzeigen“**: zeigt die letzten 6 Antworten der KI unverändert, auch die Reparaturrunden, mit Kopieren-Knopf. Damit lassen sich Prompt und Parser am echten Verhalten des Gratis-Modells nachschärfen. Die Einstellung bleibt gespeichert.
 
+## Laser
+
+Eine **Laser-Ebene** liegt über jedem Muster und jedem Bild (Bildschirmkoordinaten, also nicht gespiegelt oder gezoomt). Regler „Laser“ = Helligkeit, 0 = aus.
+
+- **Stile**: Fächer (Lasershow mit drei Quellen am unteren Rand), Scanner-Linien (wandernde, sich kreuzende Linien), Strahlenkranz (aus der Mitte).
+- **Farben**: Grün, Rot, Blau, Weiß, Regenbogen oder wie die Palette.
+- **Regler**: Strahlen (1–24), Strahlbreite, Schwenktempo, Dunst (Nebel, durch den die Strahlen sichtbar werden), Abdunkeln (dämpft das Muster darunter).
+- Mit Nachleuchten ziehen die Strahlen Spuren. Die KI kann die Ebene steuern („grüne Lasershow“, „mehr Strahlen“).
+
 ## Bilder
 
 Ein Bildgenerator malt Standbilder, die als **Material** dienen. Die Bewegung kommt immer aus dem Shader.
@@ -87,7 +96,8 @@ Damit die Muster nicht alle gleich aussehen, bekommt sie fertige Bausteine (`GLS
    - Verschachtelte Schleifen zusammen höchstens 512 Durchläufe pro Pixel; `fbm` zählt als 8, `voronoi` als 9.
 2. **Kompilieren** in einem separaten Programm. Die Fehlermeldungen werden auf die Zeilen des KI-Codes umgerechnet.
 3. **Reparatur**: Scheitert Schritt 1 oder 2, geht die Fehlermeldung **einmal** an die KI zurück. Scheitert auch der zweite Versuch, wird der Code verworfen, und die übrigen Parameter gelten trotzdem.
-4. **Wache**: Fällt die Bildrate mit dem neuen Muster unter etwa 4 fps, wird es durch den Standard ersetzt. Verliert der Browser den WebGL-Kontext, wird der Code vergessen und die Seite neu geladen.
+4. **Wache**: Misst nach dem Aktivieren die Bildrate. Die ersten Bilder (enthalten unter Windows oft Sekunden Kompilierzeit des Treibers) zählen nicht, gewertet wird der Median. Unter 4 fps wird erst die Auflösung auf 75 % und 50 % gesenkt, erst danach das Muster durch den Standard ersetzt. Der Knopf „Muster trotzdem behalten“ holt es zurück (bei 50 % Auflösung). Verliert der Browser den WebGL-Kontext, wird der Code vergessen und die Seite neu geladen.
+5. **fps-Anzeige**: Mit „Rohantwort der KI anzeigen“ stehen fps, Auflösungsstufe und der Name der Grafik im Debug-Bereich. Laptops mit zwei Grafikchips nutzen für den Browser oft den schwachen: Windows-Einstellungen → System → Anzeige → Grafik → Browser auf „Hohe Leistung“.
 
 GLSL läuft nur auf der GPU, ohne Zugriff auf Seite, Netz oder Daten. Das verbleibende Risiko ist ein kurz hängender Grafiktreiber.
 

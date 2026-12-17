@@ -88,12 +88,14 @@
   </div>
   <div id="status"></div>
   <button id="kiAusweich" hidden></button>
+  <button id="wacheBehalten" hidden>Muster trotzdem behalten</button>
   <label class="check"><input type="checkbox" id="debug"> Rohantwort der KI anzeigen</label>
   <div id="debugBox" hidden>
     <div class="row">
       <button id="debugKopieren">Kopieren</button>
       <button id="debugLeeren">Leeren</button>
     </div>
+    <div id="fpsAnzeige" class="hint"></div>
     <pre id="debugText"></pre>
   </div>
 
@@ -152,6 +154,11 @@
   <h2>Parameter</h2>
   <div id="sliders"></div>
 
+  <h2>Laser</h2>
+  <div class="sel"><label for="laserModus">Stil</label><select id="laserModus"></select></div>
+  <div class="sel"><label for="laserFarbe">Farbe</label><select id="laserFarbe"></select></div>
+  <div id="laserSliders"></div>
+
   <details id="glslBox">
     <summary>Eigener Shader-Code</summary>
     <textarea id="glsl" spellcheck="false"></textarea>
@@ -182,6 +189,14 @@
 const PATTERNS = ["fraktal", "tunnel", "plasma", "spirale", "julia", "wellen", "eigenes", "bild"];
 const BILDPROMPT_MAX = 500;
 
+// Laser-Ebene: liegt über jedem Muster (Bildschirmkoordinaten, nicht gespiegelt)
+const LASER_MODI = {
+  faecher: "Lasershow: Strahlenfächer von unten, schwenkend und sich kreuzend",
+  scanner: "wandernde, sich kreuzende Lichtlinien quer über das Bild",
+  kranz: "Strahlenkranz: Strahlen schießen aus der Mitte nach außen",
+};
+const LASER_FARBEN = ["gruen", "rot", "blau", "weiss", "regenbogen", "palette"];
+
 // Kosinus-Paletten nach Inigo Quilez: color(t) = a + b * cos(2π(c*t + d))
 const PALETTES = {
   neon:      { a: [0.5, 0.5, 0.5], b: [0.5, 0.5, 0.5], c: [1.0, 1.0, 1.0], d: [0.00, 0.33, 0.67] },
@@ -211,10 +226,16 @@ const SLIDERS = {
   contrast:   { label: "Kontrast",        min: 0.5,  max: 2.5,  step: 0.01, def: 1.2,  desc: "Härte der Übergänge" },
   pulse:      { label: "Pulsieren",       min: 0,    max: 1,    step: 0.01, def: 0.2,  desc: "Rhythmisches Helligkeitspulsieren" },
   feedback:   { label: "Nachleuchten",    min: 0,    max: 0.97, step: 0.01, def: 0.6,  desc: "Spuren vorheriger Frames, Sog nach innen" },
+  laser:       { label: "Laser",          min: 0,    max: 1.5,  step: 0.01, def: 0,    desc: "Helligkeit der Laser-Ebene, 0 = aus", gruppe: "laser" },
+  laserAnzahl: { label: "Strahlen",       min: 1,    max: 24,   step: 1,    def: 8,    desc: "Anzahl der Laserstrahlen (Ganzzahl)", gruppe: "laser" },
+  laserBreite: { label: "Strahlbreite",   min: 0,    max: 1,    step: 0.01, def: 0.3,  desc: "0 = haarfein, 1 = breit", gruppe: "laser" },
+  laserTempo:  { label: "Schwenktempo",   min: 0,    max: 3,    step: 0.01, def: 0.6,  desc: "Wie schnell die Strahlen schwenken und wandern", gruppe: "laser" },
+  laserDunst:  { label: "Dunst",          min: 0,    max: 1,    step: 0.01, def: 0.5,  desc: "Nebel, durch den die Strahlen sichtbar werden; 0 = klare Linien", gruppe: "laser" },
+  laserDunkel: { label: "Abdunkeln",      min: 0,    max: 1,    step: 0.01, def: 0.5,  desc: "Dunkelt das Muster unter den Lasern ab, damit die Strahlen leuchten; 1 = schwarzer Hintergrund", gruppe: "laser" },
 };
 
 function defaultState() {
-  const s = { patternA: "fraktal", patternB: "tunnel", palette: "neon" };
+  const s = { patternA: "fraktal", patternB: "tunnel", palette: "neon", laserModus: "faecher", laserFarbe: "gruen" };
   for (const [k, d] of Object.entries(SLIDERS)) s[k] = d.def;
   return s;
 }
@@ -234,6 +255,8 @@ function sanitize(input, base = defaultState()) {
   if (PATTERNS.includes(input.patternA)) out.patternA = input.patternA;
   if (PATTERNS.includes(input.patternB)) out.patternB = input.patternB;
   if (Object.hasOwn(PALETTES, input.palette)) out.palette = input.palette;
+  if (Object.hasOwn(LASER_MODI, input.laserModus)) out.laserModus = input.laserModus;
+  if (LASER_FARBEN.includes(input.laserFarbe)) out.laserFarbe = input.laserFarbe;
   return out;
 }
 
@@ -245,11 +268,14 @@ function randomState() {
     patternA: pick(muster),
     patternB: pick(muster),
     palette: pick(Object.keys(PALETTES).filter((k) => k !== "bild")),
+    laserModus: pick(Object.keys(LASER_MODI)),
+    laserFarbe: pick(LASER_FARBEN),
   };
   for (const [k, d] of Object.entries(SLIDERS)) {
     s[k] = d.min + Math.random() * (d.max - d.min);
   }
   s.speed = Math.min(s.speed, 1.5);
+  if (Math.random() < 0.7) s.laser = 0;     // Laser nur manchmal
   s.feedback = Math.min(s.feedback, 0.85);
   return sanitize(s);
 }
@@ -535,6 +561,12 @@ BILD: Ein Bildgenerator kann ein Standbild malen, das als Material dient (Muster
 - Gute Bildprompts für Kaleidoskope: flächig, detailreich, kräftige Farben, kein Text, keine einzelne Figur vor leerem Hintergrund. Zum Beispiel: "intricate stained glass mandala, vivid colors, seamless texture, highly detailed, no text".
 - Mit neuem Bild meist patternA "bild" oder ein eigenes Muster, das bild() benutzt; palette "bild" passt oft gut.
 
+LASER-EBENE (liegt über jedem Muster, auch über Bildern):
+- laser: Helligkeit, 0 = aus. Nur einschalten, wenn Laser, Strahlen, Lasershow, Scheinwerfer o. ä. gewünscht sind; sonst den aktuellen Wert beibehalten.
+- laserModus: ${Object.entries(LASER_MODI).map(([k, d]) => `${k} (${d})`).join(", ")}
+- laserFarbe: ${LASER_FARBEN.join(", ")} ("palette" = Farben der aktuellen Palette)
+- laserAnzahl, laserBreite, laserTempo, laserDunst, laserDunkel: siehe unten. Laser wirken auf dunklem Grund am stärksten (laserDunkel hoch oder dunkle Palette). Mit Nachleuchten (feedback) ziehen die Strahlen Spuren.
+
 Numerische Parameter (Bereich, Bedeutung):
 ${Object.entries(SLIDERS).map(([k, d]) => `- ${k}: ${d.min} bis ${d.max}${d.step === 1 ? " (Ganzzahl)" : ""}, ${d.desc}`).join("\n")}
 
@@ -547,7 +579,7 @@ Regeln:
 ${GLSL_VERTRAG}`;
 }
 
-const FELDER = ["patternA", "patternB", "palette", ...Object.keys(SLIDERS), "comment", "bildprompt"];
+const FELDER = ["patternA", "patternB", "palette", "laserModus", "laserFarbe", ...Object.keys(SLIDERS), "comment", "bildprompt"];
 const ZAUN = "```";
 
 // kanal: "claude" (Structured Output, glsl als JSON-Feld) oder "perchance" (Freitext mit Codeblöcken)
@@ -870,6 +902,64 @@ vec3 bildMuster(vec2 p, float t) {
   return uPalBild > 0.5 || uHue < 0.001 ? c : farbton(c, uHue);
 }
 
+// ---------- Laser-Ebene ----------
+uniform float uLaser, uLaserN, uLaserBreite, uLaserTempo, uLaserDunst, uLaserDunkel;
+uniform int uLaserModus, uLaserFarbe;
+
+vec3 laserTon(float i, float n, float t) {
+  if (uLaserFarbe == 0) return vec3(0.15, 1.0, 0.25);
+  if (uLaserFarbe == 1) return vec3(1.0, 0.1, 0.08);
+  if (uLaserFarbe == 2) return vec3(0.2, 0.4, 1.0);
+  if (uLaserFarbe == 3) return vec3(0.9);
+  if (uLaserFarbe == 4) return hsv2rgb(vec3(fract(i / n + t * 0.05), 0.9, 1.0));
+  return palette(i / n);
+}
+
+// x = Abstand quer zum Strahl, l = Weg entlang des Strahls; liefert (Kern, Leuchthof)
+vec2 strahlLicht(float x, float l, float w) {
+  float b = w * (1.0 + 0.5 * max(l, 0.0));      // Strahl weitet sich leicht auf
+  return vec2(exp(-x * x / (b * b)), 0.3 * (b * 3.0) / (x + b * 3.0) * 0.5);
+}
+
+// p in Bildschirmkoordinaten (nicht gezoomt/gespiegelt), rand = halbe Bildgröße, t = Uhrzeit
+vec3 laserEbene(vec2 p, vec2 rand, float t) {
+  float n = uLaserN;
+  float w = mix(0.0015, 0.02, uLaserBreite);
+  float tt = t * uLaserTempo;
+  vec3 summe = vec3(0.0);
+  for (int k = 0; k < 24; k++) {
+    float i = float(k);
+    if (i >= n) break;
+    vec2 licht = vec2(0.0);
+    if (uLaserModus == 0) {                  // Fächer aus drei Quellen am unteren Rand
+      float q = mod(i, 3.0);
+      vec2 o = vec2((q - 1.0) * rand.x * 0.75, -rand.y - 0.02);
+      float proQuelle = ceil(n / 3.0);
+      float f = proQuelle > 1.0 ? floor(i / 3.0) / (proQuelle - 1.0) * 2.0 - 1.0 : 0.0;
+      float a = PI * 0.5 - (q - 1.0) * 0.35 + f * (0.3 + 0.2 * sin(tt * 0.7 + q * 2.1)) + 0.35 * sin(tt * 0.5 + q * 1.7);
+      vec2 d = vec2(cos(a), sin(a));
+      vec2 r = p - o;
+      float l = dot(r, d);
+      if (l > 0.0) licht = strahlLicht(abs(r.x * d.y - r.y * d.x), l, w);
+    } else if (uLaserModus == 1) {           // Scanner: wandernde Linien
+      float a = i * PI / n + 0.25 * sin(tt * 0.3 + i) + tt * 0.1 * (mod(i, 2.0) * 2.0 - 1.0);
+      vec2 nrm = vec2(-sin(a), cos(a));
+      float off = sin(tt * 0.6 + i * 1.7) * length(rand) * 0.8;
+      licht = strahlLicht(abs(dot(p, nrm) - off), 0.0, w);
+    } else {                                 // Strahlenkranz aus der Mitte
+      float a = i * TAU / n + tt * 0.3 + 0.15 * sin(tt * 0.9 + i * 1.3);
+      vec2 d = vec2(cos(a), sin(a));
+      float l = dot(p, d);
+      if (l > 0.0) licht = strahlLicht(abs(p.x * d.y - p.y * d.x), l * 2.0, w);
+    }
+    float flacker = 0.8 + 0.2 * sin(tt * 5.0 + i * 2.7);
+    // farbiger Strahl mit fast weißem Kern
+    summe += (laserTon(i, n, t) * (licht.x + licht.y) + vec3(licht.x * 0.35)) * flacker;
+  }
+  float dunst = mix(1.0, 0.3 + 1.2 * fbm(p * 2.5 + vec2(t * 0.15, t * 0.05), 4), uLaserDunst);
+  return summe * dunst * uLaser;
+}
+
 vec3 farbe(int id, vec2 p, float t) {
   if (id == 6) return eigenesRGB(p, t);
   if (id == 7) return bildMuster(p, t);
@@ -881,6 +971,7 @@ void main() {
   float m = min(uRes.x, uRes.y);
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / m;
+  vec2 schirm = p;
   float t = uTime;
 
   p *= uZoom;
@@ -901,6 +992,10 @@ void main() {
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(l), col, uSat);
   col *= 1.0 + uPulse * 0.5 * sin(uClock * 4.0);
+  if (uLaser > 0.001) {
+    col *= 1.0 - uLaserDunkel * min(uLaser, 1.0);
+    col += laserEbene(schirm, 0.5 * uRes / m, uClock);
+  }
   col = clamp(col, 0.0, 1.0);
 
   // Nachleuchten: vorherigen Frame leicht vergrößert und gedreht einblenden (Sog nach innen)
@@ -1029,7 +1124,8 @@ function speichereRegler() {
 }
 
 // Prüft und kompiliert Code für eigenes(). Bei Erfolg wird er sofort aktiv. Liefert { ok, code, fehler }.
-function setzeEigenesMuster(roh) {
+// ohneWache: Bildrate nicht prüfen (Nutzer will das Muster trotz Langsamkeit behalten).
+function setzeEigenesMuster(roh, { ohneWache = false } = {}) {
   const pruefung = pruefeGlsl(roh);
   if (!pruefung.ok) return pruefung;
   let neu;
@@ -1043,7 +1139,12 @@ function setzeEigenesMuster(roh) {
   eigenerCode = pruefung.code;
   if (eigenerCode === GLSL_STANDARD) speicher.weg(K_GLSL);
   else speicher.schreib(K_GLSL, eigenerCode);
-  wache.start();
+  if (ohneWache) wache.aktiv = false;
+  else {
+    wache.start();
+    const knopf = document.getElementById("wacheBehalten");
+    if (knopf) knopf.hidden = true;
+  }
   zeigeRegler();
   return pruefung;
 }
@@ -1059,27 +1160,61 @@ canvas.addEventListener("webglcontextlost", (e) => {
   setTimeout(() => location.reload(), 300);
 });
 
-// Wache: misst nach dem Aktivieren eines eigenen Musters einige Frames. Bleibt die Bildrate
-// unter ~4 fps, während das Muster sichtbar ist, wird es durch den Standard ersetzt.
+// Wache: misst nach dem Aktivieren eines eigenen Musters die Bildrate. Die ersten Bilder enthalten
+// das Kompilieren durch den Treiber (unter Windows oft Sekunden) und zählen nicht; gewertet wird der
+// Median. Ist das Muster zu langsam (< 4 fps), wird erst die Auflösung gesenkt (75 %, 50 %) und erst
+// danach das Muster ersetzt, mit der Möglichkeit, es trotzdem zu behalten.
+const AUFLOESUNGEN = [1, 0.75, 0.5];
+let aufloesung = 1;
+function setzeAufloesung(f) {
+  if (aufloesung === f) return;
+  aufloesung = f;
+  if (typeof resize === "function" && targets) resize();
+}
 const wache = {
-  aktiv: false, frames: 0, summe: 0,
-  start() { this.aktiv = true; this.frames = 0; this.summe = 0; },
+  aktiv: false, n: 0, zeit: 0, dts: [], verworfen: null,
+  start(aufloesungZurueck = true) {
+    this.aktiv = true; this.n = 0; this.zeit = 0; this.dts = [];
+    if (aufloesungZurueck) setzeAufloesung(1);
+  },
   messe(dtRoh) {
     if (!this.aktiv) return;
     const sichtbar = (shown.patternA === "eigenes" && shown.mix < 0.99) || (shown.patternB === "eigenes" && shown.mix > 0.01);
     if (!sichtbar || document.hidden) return;
-    this.frames++;
-    this.summe += dtRoh;
-    if (this.frames < 12) return;
+    if (++this.n <= 5) return;                 // Anlauf
+    this.zeit += dtRoh;
+    if (this.zeit < 0.5) return;
+    this.dts.push(dtRoh);
+    if (this.zeit < 2.5 || this.dts.length < 8) return;
+    const sortiert = [...this.dts].sort((x, y) => x - y);
+    const median = sortiert[Math.floor(sortiert.length / 2)];
+    const fps = (1 / median).toFixed(1);
     this.aktiv = false;
-    if (this.summe / this.frames > 0.25 && eigenerCode !== GLSL_STANDARD) {
-      setzeEigenesMuster(GLSL_STANDARD);
-      this.aktiv = false;
-      editor.value = eigenerCode;
-      setStatus("Eigenes Muster war zu langsam für diese Grafikkarte und wurde ersetzt.", true);
+    if (median <= 0.25 || eigenerCode === GLSL_STANDARD) return;
+    const stufe = AUFLOESUNGEN.indexOf(aufloesung);
+    if (stufe < AUFLOESUNGEN.length - 1) {
+      setzeAufloesung(AUFLOESUNGEN[stufe + 1]);
+      setStatus(`Aufwendiges Muster (${fps} fps): Auflösung auf ${Math.round(aufloesung * 100)} % gesenkt.`);
+      this.start(false);
+      return;
     }
+    this.verworfen = eigenerCode;
+    setzeEigenesMuster(GLSL_STANDARD);
+    this.aktiv = false;
+    editor.value = eigenerCode;
+    setStatus(`Das eigene Muster lief auch bei 50 % Auflösung nur mit ${fps} fps und wurde durch den Standard ersetzt.` +
+      (/intel|basic render|swiftshader|llvmpipe/i.test(gpuName) ? ` Grafik: ${gpuName}. Bei Laptops mit zweiter Grafikkarte den Browser in Windows auf „Hohe Leistung“ stellen.` : ""), true);
+    $("wacheBehalten").hidden = false;
   },
 };
+
+// Name der Grafik für Hinweise und die fps-Anzeige
+const gpuName = (() => {
+  try {
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+  } catch { return ""; }
+})();
 
 const copy = program(COPY);
 
@@ -1101,7 +1236,7 @@ function makeTarget(w, h) {
   return { tex, fb };
 }
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * aufloesung;
   const w = Math.max(1, Math.floor(innerWidth * dpr));
   const h = Math.max(1, Math.floor(innerHeight * dpr));
   if (canvas.width === w && canvas.height === h && targets.length) return;
@@ -1137,7 +1272,7 @@ for (const [key, d] of Object.entries(SLIDERS)) {
   wrap.className = "slider";
   wrap.innerHTML = `<label for="s-${key}" title="${d.desc}">${d.label}</label><output id="o-${key}"></output>
     <input type="range" id="s-${key}" min="${d.min}" max="${d.max}" step="${d.step}">`;
-  sliderBox.appendChild(wrap);
+  (d.gruppe === "laser" ? $("laserSliders") : sliderBox).appendChild(wrap);
   const input = wrap.querySelector("input");
   input.addEventListener("input", () => {
     target[key] = Number(input.value);
@@ -1147,14 +1282,16 @@ for (const [key, d] of Object.entries(SLIDERS)) {
   inputs[key] = input;
 }
 
-function fillSelect(id, values) {
+function fillSelect(id, values, namen = {}) {
   const sel = $(id);
-  for (const v of values) sel.add(new Option(v, v));
+  for (const v of values) sel.add(new Option(namen[v] || v, v));
   sel.addEventListener("change", () => { target[id] = sel.value; shown[id] = sel.value; zeigeRegler(); });
 }
 fillSelect("patternA", PATTERNS);
 fillSelect("patternB", PATTERNS);
 fillSelect("palette", Object.keys(PALETTES));
+fillSelect("laserModus", Object.keys(LASER_MODI), { faecher: "Fächer (Lasershow)", scanner: "Scanner-Linien", kranz: "Strahlenkranz" });
+fillSelect("laserFarbe", LASER_FARBEN, { gruen: "Grün", rot: "Rot", blau: "Blau", weiss: "Weiß", regenbogen: "Regenbogen", palette: "wie Palette" });
 
 const fmt = (v, d) => (d.step === 1 ? String(v) : v.toFixed(2));
 
@@ -1166,6 +1303,8 @@ function syncUI() {
   $("patternA").value = target.patternA;
   $("patternB").value = target.patternB;
   $("palette").value = target.palette;
+  $("laserModus").value = target.laserModus;
+  $("laserFarbe").value = target.laserFarbe;
   zeigeRegler();
 }
 
@@ -1624,6 +1763,16 @@ async function describe(quelle = kiEinst.quelle) {
   }
 }
 $("kiAusweich").addEventListener("click", () => describe("standard"));
+$("wacheBehalten").addEventListener("click", () => {
+  if (!wache.verworfen) return;
+  const r = setzeEigenesMuster(wache.verworfen, { ohneWache: true });
+  $("wacheBehalten").hidden = true;
+  if (!r.ok) return setStatus(`Muster ließ sich nicht wiederherstellen: ${r.fehler}`, true);
+  editor.value = eigenerCode;
+  setzeAufloesung(0.5);
+  wache.verworfen = null;
+  setStatus("Muster behalten, bei 50 % Auflösung. Es kann ruckeln.");
+});
 
 // ---------- Panel „KI-Quelle“ ----------
 {
@@ -2204,6 +2353,20 @@ addEventListener("keydown", (e) => {
 
 // ---------- Renderloop ----------
 
+// fps-Anzeige im Debug-Bereich (zweimal pro Sekunde)
+const fpsZaehler = { bilder: 0, zeit: 0 };
+function fpsMessen(dtRoh) {
+  fpsZaehler.bilder++;
+  fpsZaehler.zeit += dtRoh;
+  if (fpsZaehler.zeit < 0.5) return;
+  if (!$("debugBox").hidden) {
+    $("fpsAnzeige").textContent = `${Math.round(fpsZaehler.bilder / fpsZaehler.zeit)} fps · Auflösung ${Math.round(aufloesung * 100)} % (${canvas.width}×${canvas.height})` +
+      (gpuName ? ` · ${gpuName}` : "");
+  }
+  fpsZaehler.bilder = 0;
+  fpsZaehler.zeit = 0;
+}
+
 let time = 0;
 let last = performance.now();
 let frame = 0;
@@ -2215,6 +2378,7 @@ function step(now) {
   last = now;
 
   bildSchritt(dt);
+  fpsMessen(dtRoh);
   const kr = 1 - Math.pow(0.05, dt);
   for (let i = 0; i < REGLER_MAX; i++) regler.wert[i] += (regler.ziel[i] - regler.wert[i]) * kr;
 
@@ -2229,6 +2393,8 @@ function step(now) {
     shown.patternA = target.patternA;
     shown.patternB = target.patternB;
     shown.palette = target.palette;
+    shown.laserModus = target.laserModus;
+    shown.laserFarbe = target.laserFarbe;
   }
 
   time += dt * shown.speed;
@@ -2279,6 +2445,16 @@ function render(clock) {
   if (u.uBildMix) gl.uniform1f(u.uBildMix, bilder.blendet ? bilder.mix : 0);
   if (u.uBildDa) gl.uniform1f(u.uBildDa, bilder.da ? 1 : 0);
   if (u.uPalBild) gl.uniform1f(u.uPalBild, bilder.da && s.palette === "bild" ? 1 : 0);
+  gl.uniform1f(u.uLaser, s.laser);
+  if (s.laser > 0.001) {
+    gl.uniform1f(u.uLaserN, Math.round(s.laserAnzahl));
+    gl.uniform1f(u.uLaserBreite, s.laserBreite);
+    gl.uniform1f(u.uLaserTempo, s.laserTempo);
+    gl.uniform1f(u.uLaserDunst, s.laserDunst);
+    gl.uniform1f(u.uLaserDunkel, s.laserDunkel);
+    gl.uniform1i(u.uLaserModus, Math.max(0, Object.keys(LASER_MODI).indexOf(s.laserModus)));
+    gl.uniform1i(u.uLaserFarbe, Math.max(0, LASER_FARBEN.indexOf(s.laserFarbe)));
+  }
   const pal = PALETTES[s.palette];
   gl.uniform3fv(u.uPa, pal.a);
   gl.uniform3fv(u.uPb, pal.b);

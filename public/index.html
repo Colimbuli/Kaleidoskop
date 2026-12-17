@@ -94,12 +94,14 @@
   </div>
   <div id="status"></div>
   <button id="kiAusweich" hidden></button>
+  <button id="wacheBehalten" hidden>Muster trotzdem behalten</button>
   <label class="check"><input type="checkbox" id="debug"> Rohantwort der KI anzeigen</label>
   <div id="debugBox" hidden>
     <div class="row">
       <button id="debugKopieren">Kopieren</button>
       <button id="debugLeeren">Leeren</button>
     </div>
+    <div id="fpsAnzeige" class="hint"></div>
     <pre id="debugText"></pre>
   </div>
 
@@ -157,6 +159,11 @@
   </div>
   <h2>Parameter</h2>
   <div id="sliders"></div>
+
+  <h2>Laser</h2>
+  <div class="sel"><label for="laserModus">Stil</label><select id="laserModus"></select></div>
+  <div class="sel"><label for="laserFarbe">Farbe</label><select id="laserFarbe"></select></div>
+  <div id="laserSliders"></div>
 
   <details id="glslBox">
     <summary>Eigener Shader-Code</summary>
