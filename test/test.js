@@ -299,6 +299,16 @@ test("Ladeschale reicht ai() und image() durch, Listen-Vorlage bindet beide Plug
   assert.ok(liste.includes("image = {import:text-to-image-plugin}"));
 });
 
+test("Ladeschale: Startansicht nennt weder GitHub noch das Konto", () => {
+  const schale = readFileSync(new URL("../perchance/schale.html", import.meta.url), "utf8");
+  const markup = schale.slice(schale.indexOf("</style>"), schale.indexOf("<script>"));
+  assert.doesNotMatch(markup, /github|colimbuli|kaleidoskop\.git|repo/i);
+  // sichtbare Texte im Skript: Statuszeilen, Fehlermeldungen und Hinweise
+  const texte = [...schale.matchAll(/(?:status|Error|return) ?\(?'([^']*)'/g)].map((m) => m[1]).filter((t) => !t.startsWith("https://")).join(" | ");
+  assert.doesNotMatch(texte, /github|colimbuli|raw\.|jsdelivr/i, texte);
+  assert.ok(!schale.includes("kal-quelle"));
+});
+
 test("Ladeschale: Skript ist gültiges JavaScript", () => {
   const skript = schale.match(/<script>([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new vm.Script(skript));

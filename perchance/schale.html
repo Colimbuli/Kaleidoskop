@@ -19,7 +19,6 @@
   background:linear-gradient(90deg,transparent,#c78bff,transparent);animation:kal-scan 1.3s linear infinite;}
 #kal-balken.still::after{animation:none;}
 @keyframes kal-scan{to{left:150%;}}
-#kal-quelle{font-size:0.58rem;letter-spacing:0.12em;color:#5a5070;word-break:break-all;max-width:90vw;}
 </style>
 
 <div id="kal-app"></div>
@@ -27,10 +26,9 @@
 <div id="kal-lade">
   <div id="kal-titel">KALEIDOSKOP</div>
   <div id="kal-balken"></div>
-  <div id="kal-status">lade Generator aus GitHub…</div>
+  <div id="kal-status">wird geladen…</div>
   <div id="kal-hinweis"></div>
   <button id="kal-knopf" type="button">ERNEUT VERSUCHEN</button>
-  <div id="kal-quelle"></div>
 </div>
 
 <script>
@@ -220,12 +218,9 @@
 
   function hinweisZu(fehler) {
     var m = String(fehler && fehler.message || fehler || '');
-    if (/\b404\b/.test(m)) {
-      return 'Prüfen: Ist das Repository öffentlich, stimmen Zweig und Pfad? ' +
-        'Solange das Repository privat ist, liefert raw.githubusercontent.com für alle 404.';
-    }
-    if (/403/.test(m)) return 'GitHub hat die Anfrage abgelehnt. In ein paar Minuten noch einmal versuchen.';
-    return 'Ohne Netzverbindung zu GitHub kann der Generator nicht starten.';
+    if (/\b404\b/.test(m)) return 'Die Programmdatei wurde nicht gefunden.';
+    if (/403/.test(m)) return 'Der Server hat die Anfrage abgelehnt. In ein paar Minuten noch einmal versuchen.';
+    return 'Ohne Internetverbindung kann der Generator nicht starten.';
   }
 
   async function holen(z, frisch) {
@@ -234,23 +229,22 @@
     for (var i = 0; i < adressen.length; i++) {
       try {
         var antwort = await fetch(adressen[i], { cache: frisch ? 'reload' : 'default' });
-        if (!antwort.ok) throw new Error('HTTP ' + antwort.status + ' für ' + adressen[i]);
+        // Adresse nur in die Konsole, nicht in die Startansicht
+        if (!antwort.ok) { console.warn('KALEIDOSKOP: HTTP ' + antwort.status + ' für ' + adressen[i]); throw new Error('Fehler ' + antwort.status + ' beim Laden.'); }
         var text = await antwort.text();
-        if (!text || !text.trim()) throw new Error('Leere Antwort von ' + adressen[i]);
+        if (!text || !text.trim()) throw new Error('Leere Antwort beim Laden.');
         return text;
-      } catch (e) { fehler = e; }
+      } catch (e) { fehler = /beim Laden/.test(e && e.message) ? e : new Error('Keine Verbindung.'); }
     }
     throw fehler || new Error('Laden fehlgeschlagen.');
   }
 
   async function start(frisch) {
     var z = zweig();
-    var q = el('kal-quelle');
-    if (q) q.textContent = CFG.besitzer + '/' + CFG.repo + ' · ' + z + ' · ' + CFG.pfad;
     var balken = el('kal-balken'); if (balken) balken.className = '';
     var h = el('kal-hinweis'); if (h) h.style.display = 'none';
     var k = el('kal-knopf'); if (k) k.style.display = 'none';
-    status('lade Generator aus GitHub…');
+    status('wird geladen…');
 
     try {
       var text = await holen(z, frisch);
@@ -267,7 +261,7 @@
         try {
           einbauen(gemerkt.text);
           fertig();
-          console.warn('KALEIDOSKOP: GitHub nicht erreichbar, gespeicherte Fassung vom ' +
+          console.warn('KALEIDOSKOP: Quelle nicht erreichbar, gespeicherte Fassung vom ' +
             new Date(gemerkt.zeit).toLocaleString() + ' läuft. ' + (e && e.message));
           return true;
         } catch (e3) { /* gespeicherte Fassung unbrauchbar → normaler Fehlerweg */ }
